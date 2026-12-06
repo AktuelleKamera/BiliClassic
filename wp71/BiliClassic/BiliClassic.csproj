@@ -13,7 +13,7 @@
     <AssemblyName>BiliClassic</AssemblyName>
     <TargetFrameworkVersion>v4.0</TargetFrameworkVersion>
     <SilverlightVersion>$(TargetFrameworkVersion)</SilverlightVersion>
-    <TargetFrameworkProfile>WindowsPhone</TargetFrameworkProfile>
+    <TargetFrameworkProfile>WindowsPhone71</TargetFrameworkProfile>
     <TargetFrameworkIdentifier>Silverlight</TargetFrameworkIdentifier>
     <SilverlightApplication>true</SilverlightApplication>
     <SupportedCultures>
@@ -47,48 +47,29 @@
     <ErrorReport>prompt</ErrorReport>
     <WarningLevel>4</WarningLevel>
   </PropertyGroup>
-  <!--
-    WP7 SDK 可能装在非系统盘。默认系统盘找不到就回退 H:，
-    并让 Silverlight 目标文件的导入路径跟着走。
-    详见 Build\WP7Sdk.targets（在文件末尾 Import）。
-  -->
-  <PropertyGroup>
-    <WP7SdkProgramFiles Condition="'$(WP7SdkProgramFiles)' == '' and Exists('$(MSBuildProgramFiles32)\Microsoft SDKs\Windows Phone\v7.0')">$(MSBuildProgramFiles32)</WP7SdkProgramFiles>
-    <WP7SdkProgramFiles Condition="'$(WP7SdkProgramFiles)' == '' and Exists('H:\Program Files (x86)\Microsoft SDKs\Windows Phone\v7.0')">H:\Program Files (x86)</WP7SdkProgramFiles>
-    <WP7SdkProgramFiles Condition="'$(WP7SdkProgramFiles)' == ''">$(MSBuildProgramFiles32)</WP7SdkProgramFiles>
-    <WP7FrameworkDirectory>$(WP7SdkProgramFiles)\Reference Assemblies\Microsoft\Framework\Silverlight\v4.0\Profile\WindowsPhone</WP7FrameworkDirectory>
-    <WP7SdkLibraries>$(WP7SdkProgramFiles)\Microsoft SDKs\Windows Phone\v7.0\Libraries\Silverlight</WP7SdkLibraries>
-    <MSBuildExtensionsPath>$(WP7SdkProgramFiles)\MSBuild</MSBuildExtensionsPath>
-    <MSBuildExtensionsPath32>$(WP7SdkProgramFiles)\MSBuild</MSBuildExtensionsPath32>
-  </PropertyGroup>
   <ItemGroup>
+    <Reference Include="Coding4Fun.Phone.Controls">
+      <HintPath>C:\Users\Windows1\Desktop\桌面文件\Coding4Fun.Phone.Controls.dll</HintPath>
+    </Reference>
     <Reference Include="Microsoft.Phone" />
+    <Reference Include="Microsoft.Phone.Controls.Toolkit, Version=7.0.0.0, Culture=neutral, PublicKeyToken=b772ad94eb9ca604, processorArchitecture=MSIL">
+      <SpecificVersion>False</SpecificVersion>
+      <HintPath>C:\Program Files (x86)\Microsoft SDKs\Windows Phone\v7.1\Toolkit\Oct11\Bin\Microsoft.Phone.Controls.Toolkit.dll</HintPath>
+    </Reference>
     <Reference Include="Microsoft.Phone.Interop" />
-    <!-- Pivot / PivotItem 在 Microsoft.Phone.Controls.dll 里（不在 Microsoft.Phone.dll）。
-         这个程序集不在 Reference Assemblies 目录，必须给 HintPath 指到 SDK。 -->
-    <Reference Include="Microsoft.Phone.Controls">
-      <HintPath>$(WP7SdkLibraries)\Microsoft.Phone.Controls.dll</HintPath>
-    </Reference>
-    <!-- Silverlight for Windows Phone Toolkit：提供页面转场用的 TransitionFrame。
-         来自 NuGet 包 WPtoolkit 的 lib\sl4-windowsphone71。 -->
-    <Reference Include="Microsoft.Phone.Controls.Toolkit">
-      <HintPath>Libs\Microsoft.Phone.Controls.Toolkit.dll</HintPath>
-    </Reference>
-    <Reference Include="Microsoft.Xna.Framework, Version=4.0.0.0, Culture=neutral, PublicKeyToken=842cf8be1de50553, processorArchitecture=MSIL" />
-    <Reference Include="Microsoft.Xna.Framework.GamerServices, Version=4.0.0.0, Culture=neutral, PublicKeyToken=842cf8be1de50553, processorArchitecture=MSIL" />
+    <Reference Include="Microsoft.Xna.Framework" />
+    <Reference Include="Microsoft.Xna.Framework.GamerServices" />
     <Reference Include="System.Windows" />
-    <Reference Include="system" />
+    <Reference Include="System" />
     <Reference Include="System.Core" />
     <Reference Include="System.Net" />
     <Reference Include="System.Xml" />
+    <Reference Include="Microsoft.Phone.Controls" />
   </ItemGroup>
   <ItemGroup>
-    <Compile Include="Api\DynamicsMessegeTemp.cs" />
-    <Compile Include="Api\TXT_File.cs" />
     <Compile Include="App.xaml.cs">
       <DependentUpon>App.xaml</DependentUpon>
     </Compile>
-    <Compile Include="CiTieAndToast.cs" />
     <Compile Include="Danmaku\DanmakuSender.cs" />
     <Compile Include="IsFirstLoad.cs" />
     <Compile Include="MainPage.xaml.cs">
@@ -148,32 +129,9 @@
     <Compile Include="AudioPlayerPage.xaml.cs">
       <DependentUpon>AudioPlayerPage.xaml</DependentUpon>
     </Compile>
-    <Compile Include="Api\AppSettings.cs" />
-    <Compile Include="Api\AppSign.cs" />
-    <Compile Include="Api\AvatarLoader.cs" />
-    <Compile Include="Api\BangumiService.cs" />
-    <Compile Include="Api\UpdateService.cs" />
-    <Compile Include="Api\AnnouncementService.cs" />
-    <Compile Include="Api\UserItem.cs" />
     <Compile Include="BottomAutoLoader.cs" />
     <Compile Include="UpdateChecker.cs" />
     <Compile Include="ThemeHelper.cs" />
-    <Compile Include="Api\MineService.cs" />
-    <Compile Include="Api\PrivateMsgService.cs" />
-    <Compile Include="Api\EchoHoleService.cs" />
-    <Compile Include="Api\WatchLaterService.cs" />
-    <Compile Include="Api\OfflineStore.cs" />
-    <Compile Include="Api\OfflineService.cs" />
-    <Compile Include="Api\FavoriteService.cs" />
-    <Compile Include="Api\InteractionService.cs" />
-    <Compile Include="Api\RankingService.cs" />
-    <Compile Include="Api\DynamicService.cs" />
-    <Compile Include="Api\DmImgParam.cs" />
-    <Compile Include="Api\DynamicItem.cs" />
-    <Compile Include="Api\PictureItem.cs" />
-    <Compile Include="Api\ImageLoader.cs" />
-    <Compile Include="Api\Json.cs" />
-    <Compile Include="Api\ArticleService.cs" />
     <Compile Include="Danmaku\DanmakuContext.cs" />
     <Compile Include="Danmaku\DanmakuItem.cs" />
     <Compile Include="Danmaku\DanmakuLoader.cs" />
@@ -181,32 +139,6 @@
     <Compile Include="Danmaku\DanmakuParser.cs" />
     <Compile Include="Danmaku\DanmakuView.cs" />
     <Compile Include="Danmaku\Inflate.cs" />
-    <Compile Include="Api\BiliSession.cs" />
-    <Compile Include="Api\BiliId.cs" />
-    <Compile Include="Api\CookieGenerator.cs" />
-    <Compile Include="Api\CookieHelper.cs" />
-    <Compile Include="Api\CommentService.cs" />
-    <Compile Include="Api\CoverLoader.cs" />
-    <Compile Include="Api\DashMp4.cs" />
-    <Compile Include="Api\DashSource.cs" />
-    <Compile Include="Api\DeviceReport.cs" />
-    <Compile Include="Api\HistoryService.cs" />
-    <Compile Include="Api\Http.cs" />
-    <Compile Include="Api\JsonText.cs" />
-    <Compile Include="Api\LocalStore.cs" />
-    <Compile Include="Api\LoginService.cs" />
-    <Compile Include="Api\Md5Util.cs" />
-    <Compile Include="Api\MediaCache.cs" />
-    <Compile Include="Api\PlayUrlService.cs" />
-    <Compile Include="Api\QrEncoder.cs" />
-    <Compile Include="Api\RecommendService.cs" />
-    <Compile Include="Api\RelatedService.cs" />
-    <Compile Include="Api\UserSpaceService.cs" />
-    <Compile Include="Api\VideoDetailService.cs" />
-    <Compile Include="Api\VideoItem.cs" />
-    <Compile Include="Api\SearchService.cs" />
-    <Compile Include="Api\SmsLoginService.cs" />
-    <Compile Include="Api\WbiSigner.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
     <Compile Include="WelcomePage.xaml.cs">
       <DependentUpon>WelcomePage.xaml</DependentUpon>
@@ -338,14 +270,15 @@
     <Resource Include="Res\Tile\xiaoxin.png" />
     <Resource Include="Res\Icon\battery.png" />
     <Resource Include="Res\Icon\charging.png" />
-    <Resource Include="Background1.png" />
-    <Resource Include="Background2.png" />
+    <Content Include="Background1.png" />
+    <Content Include="Background2.png" />
     <Resource Include="NormalBcg.png" />
     <Resource Include="Res\Icon\danmaku_closed.png" />
     <Resource Include="Res\Icon\danmaku_open.png" />
     <Resource Include="Res\Icon\back.png" />
     <Content Include="Res\Icon\save.png" />
     <Resource Include="Res\Icon\send_danmaku.png" />
+    <Resource Include="Res\toast.wav" />
     <Content Include="SplashScreenImage.jpg" />
     <!-- 应用栏用的图标，来自 Res\Icon -->
     <Resource Include="Res\Tile\bendi.png" />
@@ -385,7 +318,7 @@
          图到了再盖住它 —— 既不闪白，也不用空等 -->
     <Content Include="Res\Icon\localcover.png" />
     <Content Include="Res\Icon\NoAvatar.png" />
-    <Content Include="Res\echo.wav" />
+    <Resource Include="Res\echo.wav" />
     <!-- 小电视加载动画的 5 帧（从 WM 版 BiliClassic_WM\res\ 拷进 Res\）。
          和 AppResLib 一样带 Condition：还没拷过来时工程照样能编译，
          只是加载层上只有灰底没有小电视。 -->
@@ -399,6 +332,12 @@
          生成后 WMAppManifest.xml 需改为 Title="@AppResLib.dll,-100"。 -->
     <Content Include="AppResLib.dll" Condition="Exists('AppResLib.dll')" />
     <Content Include="AppResLib.dll.0804.mui" Condition="Exists('AppResLib.dll.0804.mui')" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\APIClass\APIClass.csproj">
+      <Project>{FE82E376-BA40-42A6-8C11-6BB2FA23B5C2}</Project>
+      <Name>APIClass</Name>
+    </ProjectReference>
   </ItemGroup>
   <Import Project="$(MSBuildExtensionsPath)\Microsoft\Silverlight for Phone\$(TargetFrameworkVersion)\Microsoft.Silverlight.$(TargetFrameworkProfile).Overrides.targets" />
   <Import Project="$(MSBuildExtensionsPath)\Microsoft\Silverlight for Phone\$(TargetFrameworkVersion)\Microsoft.Silverlight.CSharp.targets" />
