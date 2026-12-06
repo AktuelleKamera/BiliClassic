@@ -1,0 +1,34 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 11.00
+# Visual Studio 2010
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "BiliClassic", "BiliClassic\BiliClassic.csproj", "{2E1956C1-9735-4C2A-B675-DF87F1B86F29}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "BackgroundAgent", "BackgroundAgent\BackgroundAgent.csproj", "{A8061546-7B1B-4908-AE64-2C76958C1A53}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "APIClass", "APIClass\APIClass.csproj", "{FE82E376-BA40-42A6-8C11-6BB2FA23B5C2}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{2E1956C1-9735-4C2A-B675-DF87F1B86F29}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{2E1956C1-9735-4C2A-B675-DF87F1B86F29}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{2E1956C1-9735-4C2A-B675-DF87F1B86F29}.Debug|Any CPU.Deploy.0 = Debug|Any CPU
+		{2E1956C1-9735-4C2A-B675-DF87F1B86F29}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{2E1956C1-9735-4C2A-B675-DF87F1B86F29}.Release|Any CPU.Build.0 = Release|Any CPU
+		{2E1956C1-9735-4C2A-B675-DF87F1B86F29}.Release|Any CPU.Deploy.0 = Release|Any CPU
+		{A8061546-7B1B-4908-AE64-2C76958C1A53}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{A8061546-7B1B-4908-AE64-2C76958C1A53}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{A8061546-7B1B-4908-AE64-2C76958C1A53}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{A8061546-7B1B-4908-AE64-2C76958C1A53}.Release|Any CPU.Build.0 = Release|Any CPU
+		{FE82E376-BA40-42A6-8C11-6BB2FA23B5C2}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{FE82E376-BA40-42A6-8C11-6BB2FA23B5C2}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{FE82E376-BA40-42A6-8C11-6BB2FA23B5C2}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{FE82E376-BA40-42A6-8C11-6BB2FA23B5C2}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+EndGlobal
