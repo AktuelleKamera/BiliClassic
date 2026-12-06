@@ -1,0 +1,121 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <Configuration Condition=" '$(Configuration)' == '' ">Debug</Configuration>
+    <Platform Condition=" '$(Platform)' == '' ">AnyCPU</Platform>
+    <ProductVersion>10.0.20506</ProductVersion>
+    <SchemaVersion>2.0</SchemaVersion>
+    <ProjectGuid>{FE82E376-BA40-42A6-8C11-6BB2FA23B5C2}</ProjectGuid>
+    <ProjectTypeGuids>{C089C8C0-30E0-4E22-80C0-CE093F111A43};{fae04ec0-301f-11d3-bf4b-00c04f79efbc}</ProjectTypeGuids>
+    <OutputType>Library</OutputType>
+    <AppDesignerFolder>Properties</AppDesignerFolder>
+    <RootNamespace>APIClass</RootNamespace>
+    <AssemblyName>APIClass</AssemblyName>
+    <TargetFrameworkVersion>v4.0</TargetFrameworkVersion>
+    <SilverlightVersion>$(TargetFrameworkVersion)</SilverlightVersion>
+    <TargetFrameworkProfile>WindowsPhone71</TargetFrameworkProfile>
+    <TargetFrameworkIdentifier>Silverlight</TargetFrameworkIdentifier>
+    <SilverlightApplication>false</SilverlightApplication>
+    <ValidateXaml>true</ValidateXaml>
+    <ThrowErrorsInValidation>true</ThrowErrorsInValidation>
+  </PropertyGroup>
+  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|AnyCPU' ">
+    <DebugSymbols>true</DebugSymbols>
+    <DebugType>full</DebugType>
+    <Optimize>false</Optimize>
+    <OutputPath>Bin\Debug</OutputPath>
+    <DefineConstants>DEBUG;TRACE;SILVERLIGHT;WINDOWS_PHONE</DefineConstants>
+    <NoStdLib>true</NoStdLib>
+    <NoConfig>true</NoConfig>
+    <ErrorReport>prompt</ErrorReport>
+    <WarningLevel>4</WarningLevel>
+  </PropertyGroup>
+  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Release|AnyCPU' ">
+    <DebugType>pdbonly</DebugType>
+    <Optimize>true</Optimize>
+    <OutputPath>Bin\Release</OutputPath>
+    <DefineConstants>TRACE;SILVERLIGHT;WINDOWS_PHONE</DefineConstants>
+    <NoStdLib>true</NoStdLib>
+    <NoConfig>true</NoConfig>
+    <ErrorReport>prompt</ErrorReport>
+    <WarningLevel>4</WarningLevel>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Coding4Fun.Phone.Controls">
+      <HintPath>C:\Users\Windows1\Desktop\桌面文件\Coding4Fun.Phone.Controls.dll</HintPath>
+    </Reference>
+    <Reference Include="Microsoft.Phone" />
+    <Reference Include="Microsoft.Xna.Framework" />
+    <Reference Include="System.Windows" />
+    <Reference Include="system" />
+    <Reference Include="System.Core" />
+    <Reference Include="System.Xml" />
+    <Reference Include="System.Net" />
+    <Reference Include="mscorlib.extensions" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="AnnouncementService.cs" />
+    <Compile Include="AppSettings.cs" />
+    <Compile Include="AppSign.cs" />
+    <Compile Include="ArticleService.cs" />
+    <Compile Include="AvatarLoader.cs" />
+    <Compile Include="BangumiService.cs" />
+    <Compile Include="BiliId.cs" />
+    <Compile Include="BiliSession.cs" />
+    <Compile Include="CiTieAndToast.cs" />
+    <Compile Include="CommentService.cs" />
+    <Compile Include="CookieGenerator.cs" />
+    <Compile Include="CookieHelper.cs" />
+    <Compile Include="CoverLoader.cs" />
+    <Compile Include="DashMp4.cs" />
+    <Compile Include="DashSource.cs" />
+    <Compile Include="DeviceReport.cs" />
+    <Compile Include="DmImgParam.cs" />
+    <Compile Include="DynamicItem.cs" />
+    <Compile Include="DynamicService.cs" />
+    <Compile Include="DynamicsMessegeTemp.cs" />
+    <Compile Include="EchoHoleService.cs" />
+    <Compile Include="FavoriteService.cs" />
+    <Compile Include="HistoryService.cs" />
+    <Compile Include="Http.cs" />
+    <Compile Include="ImageLoader.cs" />
+    <Compile Include="InteractionService.cs" />
+    <Compile Include="Json.cs" />
+    <Compile Include="JsonText.cs" />
+    <Compile Include="LocalStore.cs" />
+    <Compile Include="LoginService.cs" />
+    <Compile Include="Md5Util.cs" />
+    <Compile Include="MediaCache.cs" />
+    <Compile Include="MineService.cs" />
+    <Compile Include="OfflineService.cs" />
+    <Compile Include="OfflineStore.cs" />
+    <Compile Include="PictureItem.cs" />
+    <Compile Include="PlayUrlService.cs" />
+    <Compile Include="PrivateMsgService.cs" />
+    <Compile Include="Properties\AssemblyInfo.cs" />
+    <Compile Include="QrEncoder.cs" />
+    <Compile Include="RankingService.cs" />
+    <Compile Include="RecommendService.cs" />
+    <Compile Include="RelatedService.cs" />
+    <Compile Include="SearchService.cs" />
+    <Compile Include="SmsLoginService.cs" />
+    <Compile Include="TXT_File.cs" />
+    <Compile Include="UpdateService.cs" />
+    <Compile Include="UserItem.cs" />
+    <Compile Include="UserSpaceService.cs" />
+    <Compile Include="VideoDetailService.cs" />
+    <Compile Include="VideoItem.cs" />
+    <Compile Include="WatchLaterService.cs" />
+    <Compile Include="WbiSigner.cs" />
+  </ItemGroup>
+  <Import Project="$(MSBuildExtensionsPath)\Microsoft\Silverlight for Phone\$(TargetFrameworkVersion)\Microsoft.Silverlight.$(TargetFrameworkProfile).Overrides.targets" />
+  <Import Project="$(MSBuildExtensionsPath)\Microsoft\Silverlight for Phone\$(TargetFrameworkVersion)\Microsoft.Silverlight.CSharp.targets" />
+  <ProjectExtensions />
+  <!-- To modify your build process, add your task inside one of the targets below and uncomment it. 
+       Other similar extension points exist, see Microsoft.Common.targets.
+  <Target Name="BeforeBuild">
+  </Target>
+  <Target Name="AfterBuild">
+  </Target>
+  -->
+</Project>
