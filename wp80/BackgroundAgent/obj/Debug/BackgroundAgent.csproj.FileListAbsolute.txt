@@ -1,0 +1,14 @@
+I:\Bilibili7项目\b\wp75\0.4.1.13\BackgroundAgent\Bin\Debug\BackgroundAgent.dll
+I:\Bilibili7项目\b\wp75\0.4.1.13\BackgroundAgent\Bin\Debug\BackgroundAgent.pdb
+I:\Bilibili7项目\b\wp75\0.4.1.13\BackgroundAgent\obj\Debug\BackgroundAgent.dll
+I:\Bilibili7项目\b\wp75\0.4.1.13\BackgroundAgent\obj\Debug\BackgroundAgent.pdb
+I:\Bilibili7项目\b\wp75\0.4.1.13\BackgroundAgent\Bin\Debug\PublicClass.dll
+I:\Bilibili7项目\b\wp75\0.4.1.13\BackgroundAgent\Bin\Debug\PublicClass.pdb
+I:\Bilibili7项目\b\wp75\n\BackgroundAgent\obj\Debug\BackgroundAgent.dll
+I:\Bilibili7项目\b\wp75\n\BackgroundAgent\obj\Debug\BackgroundAgent.pdb
+I:\Bilibili7项目\b\wp75\n\BackgroundAgent\Bin\Debug\BackgroundAgent.dll
+I:\Bilibili7项目\b\wp75\n\BackgroundAgent\Bin\Debug\BackgroundAgent.pdb
+I:\Bilibili7项目\b\wp75\n\BackgroundAgent\Bin\Debug\APIClass.dll
+I:\Bilibili7项目\b\wp75\n\BackgroundAgent\Bin\Debug\Coding4Fun.Phone.Controls.dll
+I:\Bilibili7项目\b\wp75\n\BackgroundAgent\Bin\Debug\APIClass.pdb
+I:\Bilibili7项目\b\wp75\n\BackgroundAgent\obj\Debug\BackgroundAgent.csprojResolveAssemblyReference.cache
