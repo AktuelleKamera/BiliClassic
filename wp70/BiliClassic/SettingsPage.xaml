@@ -1,0 +1,153 @@
+<phone:PhoneApplicationPage
+    x:Class="BiliClassic.SettingsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:phone="clr-namespace:Microsoft.Phone.Controls;assembly=Microsoft.Phone"
+    xmlns:shell="clr-namespace:Microsoft.Phone.Shell;assembly=Microsoft.Phone"
+    xmlns:toolkit="clr-namespace:Microsoft.Phone.Controls;assembly=Microsoft.Phone.Controls.Toolkit"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d" d:DesignWidth="480" d:DesignHeight="768"
+    FontFamily="{StaticResource PhoneFontFamilyNormal}"
+    FontSize="{StaticResource PhoneFontSizeNormal}"
+    Foreground="{StaticResource PhoneForegroundBrush}"
+    SupportedOrientations="Portrait" Orientation="Portrait"
+    shell:SystemTray.IsVisible="True"
+    Loaded="SettingsPage_Loaded">
+
+    <!-- 转场 -->
+    <toolkit:TransitionService.NavigationInTransition>
+        <toolkit:NavigationInTransition>
+            <toolkit:NavigationInTransition.Backward>
+                <toolkit:SwivelTransition Mode="BackwardIn"/>
+            </toolkit:NavigationInTransition.Backward>
+            <toolkit:NavigationInTransition.Forward>
+                <toolkit:SwivelTransition Mode="ForwardIn"/>
+            </toolkit:NavigationInTransition.Forward>
+        </toolkit:NavigationInTransition>
+    </toolkit:TransitionService.NavigationInTransition>
+
+    <toolkit:TransitionService.NavigationOutTransition>
+        <toolkit:NavigationOutTransition>
+            <toolkit:NavigationOutTransition.Backward>
+                <toolkit:SwivelTransition Mode="BackwardOut"/>
+            </toolkit:NavigationOutTransition.Backward>
+            <toolkit:NavigationOutTransition.Forward>
+                <toolkit:SwivelTransition Mode="ForwardOut"/>
+            </toolkit:NavigationOutTransition.Forward>
+        </toolkit:NavigationOutTransition>
+    </toolkit:TransitionService.NavigationOutTransition>
+
+    <Grid x:Name="LayoutRoot" Background="Transparent">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <StackPanel x:Name="TitlePanel" Grid.Row="0" Margin="12,17,0,16">
+            <TextBlock Text="哔哩经典" Style="{StaticResource PhoneTextNormalStyle}"/>
+            <TextBlock Text="设置" Margin="9,-7,0,0" Style="{StaticResource PhoneTextTitle1Style}"/>
+        </StackPanel>
+
+        <ScrollViewer Grid.Row="1">
+            <StackPanel Margin="12,0,12,0">
+                <CheckBox x:Name="OfflinePlaybackCheck" Content="离线播放"
+                      Checked="OfflinePlayback_Changed"
+                      Unchecked="OfflinePlayback_Changed"/>
+                <TextBlock Margin="12,0,0,0" TextWrapping="Wrap"
+                       Style="{StaticResource PhoneTextSubtleStyle}"
+                       Text="打开后将不再在线播放视频，只要还能播放就建议不要开启的说！"/>
+
+                <CheckBox x:Name="DashPlaybackCheck" Content="DASH播放"
+                      Margin="0,20,0,0"
+                      Checked="DashPlayback_Changed"
+                      Unchecked="DashPlayback_Changed"/>
+                <!-- 我想大约并不需要7.5罢
+                <TextBlock x:Name="DashHintText" Margin="12,0,0,0" TextWrapping="Wrap"
+                       Style="{StaticResource PhoneTextSubtleStyle}"
+                       Text="仅支持WP7.5+"/>-->
+
+                <CheckBox x:Name="DanmakuCheck" Content="弹幕"
+                      Margin="0,20,0,0" Unchecked="Danmaku_Changed" Checked="Danmaku_Changed" />
+                
+                <CheckBox x:Name="HideCiTieCheck" Content="隐藏磁贴图标"
+                      Margin="0,20,0,0" Checked="HideCiTieCheck_Changed" Unchecked="HideCiTieCheck_Changed" />
+
+
+                <CheckBox Content="显示主页背景图片" Height="71" Name="ShowBackgroundCheck" Checked="ShowBackgroundCheck_Checked" Margin="0,20,0,0" Unchecked="ShowBackgroundCheck_Checked" />
+                <Grid Name="BcgGrid" VerticalAlignment="Top" Margin="12,0,0,0">
+                    <TextBlock Margin="171,6,40,0" TextWrapping="Wrap"
+                       Style="{StaticResource PhoneTextSubtleStyle}"
+                       Text="选一张图片作为主页背景" Width="233" VerticalAlignment="Top" />
+                    <Image Height="150" HorizontalAlignment="Left" Margin="0" Name="BackgroundImage" Stretch="UniformToFill" VerticalAlignment="Top" Width="150" Source="/BiliClassic;component/NormalBcg.png" />
+                    <Button Content="选择图片" Height="72" HorizontalAlignment="Left" Margin="158,39,0,0" Name="BackgroundButton" VerticalAlignment="Top" Width="213" Click="BackgroundButton_Click" />
+                </Grid>
+
+                <!--<TextBlock Text="开始磁贴显示内容" Margin="0,20,0,0"
+                       Style="{StaticResource PhoneTextSubtleStyle}"/>
+                <RadioButton x:Name="CiTieType0" Content="不显示内容" Tag="0"
+                         GroupName="CiTieType" Checked="CiTieType_Checked" />
+                <RadioButton x:Name="CiTieType1" Content="动态" Tag="1"
+                         GroupName="CiTieType" Checked="CiTieType_Checked" />
+                <RadioButton x:Name="CiTieType2" Content="私信" Tag="2"
+                         GroupName="CiTieType" Checked="CiTieType_Checked" />
+                <RadioButton x:Name="CiTieType3" Content="正在播放" Tag="3"
+                         GroupName="CiTieType"/>-->
+
+                <!--被误触惹毛了说是-->
+                <CheckBox x:Name="LockCiTieCheck" Content="强制锁定主页磁贴"
+                      Margin="0,20,0,0" Checked="LockCiTieCheck_Changed" Unchecked="LockCiTieCheck_Changed" />
+
+                <TextBlock x:Name="LockHintText" Margin="12,0,0,0" TextWrapping="Wrap"
+                       Style="{StaticResource PhoneTextSubtleStyle}"
+                       Text="开启后长按主页磁贴将没有反应"/>
+
+
+                <CheckBox x:Name="XiNaoCheck" Content="洗脑循环"
+                      Margin="0,20,0,0" Checked="XiNaoCheck_Changed" Unchecked="XiNaoCheck_Changed" />
+
+                <CheckBox x:Name="ZiDongCheck" Content="自动播放"
+                      Margin="0,20,0,0" Checked="ZiDongCheck_Changed" Unchecked="ZiDongCheck_Changed" />
+
+                <!-- 清晰度：Tag接口的qn值 -->
+                <TextBlock Text="播放清晰度" Margin="0,20,0,0"
+                       Style="{StaticResource PhoneTextSubtleStyle}"/>
+                <RadioButton x:Name="Quality16" Content="流畅 360P" Tag="16"
+                         GroupName="Quality" Checked="Quality_Changed"/>
+                <RadioButton x:Name="Quality32" Content="清晰 480P" Tag="32"
+                         GroupName="Quality" Checked="Quality_Changed"/>
+                <RadioButton x:Name="Quality64" Content="高清 720P" Tag="64"
+                         GroupName="Quality" Checked="Quality_Changed"/>
+                <RadioButton x:Name="Quality80" Content="超清 1080P" Tag="80"
+                         GroupName="Quality" Checked="Quality_Changed"/>
+
+                <CheckBox x:Name="AutoCheckUpdateCheck" Content="自动检查更新"
+                      Margin="0,20,0,0"
+                      Checked="AutoCheckUpdate_Changed"
+                      Unchecked="AutoCheckUpdate_Changed"/>
+                <CheckBox x:Name="NfcSyncCheck"
+                      Content="NFC零距同步"
+                      Margin="0,20,0,0" Visibility="Collapsed"
+                      Checked="NfcSync_Changed" Unchecked="NfcSync_Changed"/>
+                <TextBlock x:Name="NfcUnsupportedText" Text="当前设备不支持NFC"
+                      Margin="28,2,0,0" Visibility="Collapsed"
+                      Style="{StaticResource PhoneTextSubtleStyle}"/>
+                <Button x:Name="NfcSendButton"
+                    Content="NFC发送登录信息"
+                    Margin="0,4,0,0" Visibility="Collapsed"
+                    Click="NfcSend_Click" Background="#D86DA5"
+                    Foreground="White" BorderThickness="0"/>
+
+                <Button x:Name="CheckUpdateButton" Content="检查更新"
+                    Margin="0,4,0,0" Click="CheckUpdate_Click" Background="#D86DA5" Foreground="White" BorderThickness="0"/>
+
+                <!-- 清除缓存 -->
+                <Button x:Name="ClearCacheButton" Content="清除离线缓存"
+                    Margin="0,10,0,0" Click="ClearCache_Click" Background="#D86DA5" Foreground="White" BorderThickness="0"/>
+                <TextBlock x:Name="StatusText" TextWrapping="Wrap" Margin="0,8,0,0"
+                       Style="{StaticResource PhoneTextSubtleStyle}"/>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+
+</phone:PhoneApplicationPage>
