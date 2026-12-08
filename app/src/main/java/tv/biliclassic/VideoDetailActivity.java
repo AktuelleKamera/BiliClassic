@@ -2335,7 +2335,7 @@ public class VideoDetailActivity extends BaseActivity {
                                             tv.setTextColor(0xFFD86DA5);
                                         } else {
                                             // 夜间模式弹窗为深色背景，写死黑色会黑底黑字
-                                            tv.setTextColor(0xFF000000);
+                                            tv.setTextColor(UiSkin.isNight() ? 0xFFE6E6E6 : 0xFF000000);
                                         }
                                     }
                                     return view;
