@@ -197,6 +197,9 @@
         <item>2 KB</item>
         <item>4 KB</item>
         <item>8 KB</item>
+        <item>10 KB</item>
+        <item>12 KB</item>
+        <item>14 KB</item>
         <item>16 KB</item>
     </string-array>
     <string-array name="decoder_audiotrack_buffer_values">
@@ -205,6 +208,27 @@
         <item>2048</item>
         <item>4096</item>
         <item>8192</item>
+        <item>10240</item>
+        <item>12288</item>
+        <item>14336</item>
         <item>16384</item>
+    </string-array>
+    <string-array name="decoder_overlay_format_entries">
+        <item>自动</item>
+        <item>RGB565 (fcc-rv16)</item>
+        <item>RGB32 (fcc-rv32)</item>
+        <item>GLES2 (fcc-_es2)</item>
+        <item>GLES2 · RGBA8888</item>
+        <item>GLES2 · RGB565</item>
+        <item>YV12 (fcc-yv12)</item>
+    </string-array>
+    <string-array name="decoder_overlay_format_values">
+        <item>auto</item>
+        <item>fcc-rv16</item>
+        <item>fcc-rv32</item>
+        <item>fcc-_es2</item>
+        <item>fcc-gles2-rgba8888</item>
+        <item>fcc-gles2-rgb565</item>
+        <item>fcc-yv12</item>
     </string-array>
 </resources>

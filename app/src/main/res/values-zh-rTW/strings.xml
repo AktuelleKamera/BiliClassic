@@ -37,6 +37,7 @@
     <string name="Player_options_title_action_pause">播完暫停</string>
     <string name="Player_options_title_auto_rotation">重力自動旋屏</string>
     <string name="Player_options_title_enable_gesture">啟用播放手勢</string>
+    <string name="Player_options_title_haptic_feedback">觸感回饋</string>
     <string name="Player_options_title_comment_swipe">側滑呼出評論區</string>
     <string name="Player_options_title_background_restore">背景恢復播放</string>
     <string name="Player_options_title_keep_background">後台播放音訊</string>
@@ -84,19 +85,23 @@
     <string name="decoder_pref_category_sw_decode">軟體解碼</string>
     <string name="decoder_pref_title">解碼設定</string>
     <string name="decoder_summary_an">只播放影片, 不輸出音訊</string>
+    <string name="decoder_summary_aac_fixed">強制使用定點AAC解碼；關閉時依處理器能力自動選擇</string>
     <string name="decoder_summary_framedrop">CPU太慢時自動丟影格</string>
     <string name="decoder_summary_maxfps">限制播放影片時的最高影格率</string>
     <string name="decoder_summary_opensles">啟用低延遲音訊渲染通路</string>
     <string name="decoder_summary_pictq_size">解碼畫面緩衝佇列長度</string>
     <string name="decoder_summary_skip_frame">控制解碼器跳影格策略</string>
     <string name="decoder_summary_skip_loop_filter">降低解碼運算量</string>
+    <string name="decoder_summary_overlay_format">選擇IJK影片輸出格式，GLES2可嘗試GPU渲染</string>
     <string name="decoder_summary_vn">只播放音訊, 不渲染影片畫面</string>
     <string name="decoder_title_an">禁用音訊(an)</string>
+    <string name="decoder_title_aac_fixed">AAC定點解碼(aac_fixed)</string>
     <string name="decoder_title_framedrop">丟影格策略(framedrop)</string>
     <string name="decoder_title_maxfps">最大影格率(max-fps)</string>
     <string name="decoder_title_pictq_size">畫面佇列大小(pictq-size)</string>
     <string name="decoder_title_skip_frame">跳過非參考影格(skip-frame)</string>
     <string name="decoder_title_skip_loop_filter">跳過循環濾波(loop-filter)</string>
+    <string name="decoder_title_overlay_format">渲染格式(overlay-format)</string>
     <string name="decoder_title_vn">禁用影片(vn)</string>
     <string name="dialog_download_choice_9009_1">選擇畫質</string>
     <string name="emoticon__failed_need_retry">╮(╯_╰)╭ 失敗的個說~</string>
@@ -111,9 +116,13 @@
     <string name="dynamicfragment_hint_input">分享新鮮事...</string>
     <string name="dynamicfragment_btn_ok">發送</string>
     <string name="dynamicfragment_toast_empty">動態內容不能為空</string>
+    <string name="dynamicfragment_add_image">添加圖片</string>
+    <string name="dynamicfragment_image_limit">最多添加 9 張圖片</string>
+    <string name="dynamicfragment_image_uploaded">圖片已上傳</string>
     <string name="dynamicfragment_toast_sending">正在發送動態...</string>
     <string name="dynamicfragment_toast_success">動態發送成功</string>
     <string name="dynamicfragment_toast_fail">發送失敗</string>
+    <string name="dynamicfragment_toast_text_only">動態已發出，但圖片未能附上（服務端拒絕）</string>
     <string name="dynamicfragment_toast_op_fail">操作失敗</string>
     <string name="dynamicfragment_settitle_delete">刪除動態</string>
     <string name="dynamicfragment_setmessage_delete">確定要刪除這條動態嗎？刪除後無法回復。</string>
@@ -200,6 +209,10 @@
     <string name="activity_settings_keyboard">按鍵設定</string>
     <string name="activity_settings_round_screen_center">圓形螢幕居中</string>
     <string name="activity_settings_round_screen_center_desc">在圓形螢幕上居中顯示內容</string>
+    <string name="watch_layout_test">手錶推薦頁佈局</string>
+    <string name="watch_layout_test_desc">測試用；返回主頁后生效</string>
+    <string name="watch_layout_test_enabled">已啟用手錶推薦頁佈局</string>
+    <string name="watch_layout_test_disabled">已關閉手錶推薦頁佈局</string>
     <string name="activity_settings_night_mode">夜間模式</string>
     <string name="activity_settings_night_mode_desc">使用深色紋理背景</string>
 
@@ -278,6 +291,8 @@
     <string name="history">歷史</string>
     <string name="ijk_hw_fail_to_sw">IJK硬解失敗，切換到IJK軟解</string>
     <string name="image_load_threads">圖片載入執行緒</string>
+    <string name="prefer_webp_images">啟用WebP圖片</string>
+    <string name="prefer_webp_images_summary">支援的圖床優先請求WebP，儲存圖片仍使用JPG</string>
     <string name="image_upload_failed">圖片上傳失敗</string>
     <string name="import_cookie_status_warning">匯入完成，但登入狀態異常，請檢查Cookie是否有效</string>
     <string name="incognito_mode">無痕模式</string>
@@ -577,7 +592,6 @@
     <string name="folder_picker_up">上一層</string>
     <string name="folder_picker_choose">選擇此目錄</string>
     <string name="legacy_cpu_play_hint">裝置較舊，播放可能不流暢，可在設定中開啟轉碼播放</string>
-    <string name="ijk_legacy_need_pack">目前裝置需要安裝no-VFP相容包才能使用IJK軟解，請到官網下載</string>
     <string name="danmaku_render_method">彈幕渲染方式</string>
     <string name="danmaku_render_mode_auto">自動（推薦，依裝置選擇）</string>
     <string name="echo_submit_summary">寫下你的回聲</string>

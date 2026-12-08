@@ -42,6 +42,7 @@
     <string translatable="false" name="Player_options_title_action_quit">播完退出</string>
     <string name="Player_options_title_auto_rotation">重力自动旋屏</string>
     <string name="Player_options_title_enable_gesture">启用播放手势</string>
+    <string name="Player_options_title_haptic_feedback">触感反馈</string>
     <string name="Player_options_title_comment_swipe">侧滑呼出评论区</string>
     <string name="Player_options_title_background_restore">背景恢复播放</string>
     <string name="Player_options_title_keep_background">后台播放音频</string>
@@ -114,20 +115,24 @@
     <string name="decoder_pref_category_sw_decode">软件解码</string>
     <string name="decoder_pref_title">解码设置</string>
     <string name="decoder_summary_an">只播放视频, 不输出音频</string>
+    <string name="decoder_summary_aac_fixed">强制使用定点AAC解码；关闭时按处理器能力自动选择</string>
     <string name="decoder_summary_framedrop">CPU太慢时自动丢帧</string>
     <string name="decoder_summary_maxfps">限制播放视频时的最高帧率</string>
     <string name="decoder_summary_opensles">启用低延迟音频渲染通路</string>
     <string name="decoder_summary_pictq_size">解码画面缓冲队列长度</string>
     <string name="decoder_summary_skip_frame">控制解码器跳帧策略</string>
     <string name="decoder_summary_skip_loop_filter">降低解码运算量</string>
+    <string name="decoder_summary_overlay_format">选择IJK视频输出格式，GLES2可尝试GPU渲染</string>
     <string name="decoder_summary_vn">只播放音频, 不渲染视频画面</string>
     <string name="decoder_title_an">禁用音频(an)</string>
+    <string name="decoder_title_aac_fixed">AAC定点解码(aac_fixed)</string>
     <string name="decoder_title_framedrop">丢帧策略(framedrop)</string>
     <string name="decoder_title_maxfps">最大帧率(max-fps)</string>
     <string translatable="false" name="decoder_title_opensles">OpenSL ES</string>
     <string name="decoder_title_pictq_size">画面队列大小(pictq-size)</string>
     <string name="decoder_title_skip_frame">跳过非参考帧(skip-frame)</string>
     <string name="decoder_title_skip_loop_filter">跳过循环滤波(loop-filter)</string>
+    <string name="decoder_title_overlay_format">渲染格式(overlay-format)</string>
     <string name="decoder_title_vn">禁用视频(vn)</string>
     <string name="dialog_download_choice_9009_1">选择画质</string>
     <string name="emoticon__failed_need_retry">╮(╯_╰)╭ 失败的个说~</string>
@@ -142,9 +147,13 @@
     <string name="dynamicfragment_hint_input">分享新鲜事...</string>
     <string name="dynamicfragment_btn_ok">发送</string>
     <string name="dynamicfragment_toast_empty">动态内容不能为空</string>
+    <string name="dynamicfragment_add_image">添加图片</string>
+    <string name="dynamicfragment_image_limit">最多添加 9 张图片</string>
+    <string name="dynamicfragment_image_uploaded">图片已上传</string>
     <string name="dynamicfragment_toast_sending">正在发送动态...</string>
     <string name="dynamicfragment_toast_success">动态发送成功</string>
     <string name="dynamicfragment_toast_fail">发送失败</string>
+    <string name="dynamicfragment_toast_text_only">动态已发出，但图片未能附上（服务端拒绝）</string>
     <string translatable="false" name="dynamicfragment_toast_op_success">操作成功</string>
     <string name="dynamicfragment_toast_op_fail">操作失败</string>
     <string name="dynamicfragment_settitle_delete">删除动态</string>
@@ -248,6 +257,10 @@
     <string name="activity_settings_keyboard">按键设置</string>
     <string name="activity_settings_round_screen_center">圆形屏幕居中</string>
     <string name="activity_settings_round_screen_center_desc">在圆形屏幕上居中显示内容</string>
+    <string name="watch_layout_test">手表推荐页布局</string>
+    <string name="watch_layout_test_desc">测试用；返回主页后生效</string>
+    <string name="watch_layout_test_enabled">已启用手表推荐页布局</string>
+    <string name="watch_layout_test_disabled">已关闭手表推荐页布局</string>
     <string name="activity_settings_night_mode">夜间模式</string>
     <string name="activity_settings_night_mode_desc">使用深色纹理背景</string>
     <string name="activity_settings_cast_title">投屏（Miracast）</string>
@@ -332,6 +345,8 @@
     <string name="history">历史</string>
     <string name="ijk_hw_fail_to_sw">IJK硬解失败，切换到软件解码器</string>
     <string name="image_load_threads">图片加载线程</string>
+    <string name="prefer_webp_images">启用WebP图片</string>
+    <string name="prefer_webp_images_summary">支持的图床优先请求WebP，保存图片仍使用JPG</string>
     <string name="image_upload_failed">图片上传失败</string>
     <string name="import_cookie_status_warning">导入完成，但登录状态异常，请检查Cookie是否有效</string>
     <string name="incognito_mode">无痕模式</string>
@@ -677,7 +692,6 @@
     <string name="folder_picker_up">上一级</string>
     <string name="folder_picker_choose">选择此目录</string>
     <string name="legacy_cpu_play_hint">设备较旧，播放可能不流畅，可在设置中开启转码播放</string>
-    <string name="ijk_legacy_need_pack">当前设备需要安装no-VFP解码包才能使用IJK软解，请到官网下载</string>
     <string translatable="false" name="Player_danmaku_options_pannel_title_render_mode">渲染方式</string>
     <string name="danmaku_render_method">弹幕渲染方式</string>
     <string name="danmaku_render_mode_auto">自动（推荐，按设备选择）</string>
