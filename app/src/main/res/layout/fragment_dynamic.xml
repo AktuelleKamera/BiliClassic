@@ -32,6 +32,20 @@
             android:paddingTop="6dp"
             android:paddingBottom="6dp" />
 
+        <TextView
+            android:id="@+id/btn_live_list"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginLeft="8dp"
+            android:text="@string/common_live_broadcast"
+            android:textSize="13sp"
+            android:textColor="#FFFFFF"
+            android:background="#D86DA5"
+            android:paddingLeft="14dp"
+            android:paddingRight="14dp"
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp" />
+
         <View
             android:layout_width="0dp"
             android:layout_height="1dp"

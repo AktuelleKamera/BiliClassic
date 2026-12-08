@@ -23,13 +23,18 @@ import java.util.List;
 import tv.biliclassic.api.DynamicApi;
 import tv.biliclassic.model.Dynamic;
 import tv.biliclassic.util.DialogUtil;
+import tv.biliclassic.util.NetWorkUtil;
 import tv.biliclassic.util.SharedPreferencesUtil;
 import tv.biliclassic.widget.LoadingBarView;
 
 /**
- * 动态页：关注动态列表（分页/下拉刷新）、发送文字动态、点赞、删除。
+ * 动态页：关注动态列表（分页/下拉刷新）、发送文字/带图动态、点赞、删除。
  */
 public class DynamicFragment extends Fragment {
+
+    private static final int REQUEST_PICK_DYNAMIC_IMAGE = 4101;
+    /** 单条动态最多 9 张图，与网页端一致 */
+    private static final int MAX_DYNAMIC_IMAGES = 9;
 
     private ListView listView;
     // 统一加载条（公共组件）
@@ -48,6 +53,10 @@ public class DynamicFragment extends Fragment {
     private String offset = null;
     private boolean isLoading = false;
     private boolean publishing = false;
+
+    // 发布对话框的待发图片（每项为 upload_bfs 返回的图片 JSON）
+    private final ArrayList<String> pendingDynamicImages = new ArrayList<String>();
+    private TextView dialogImageBtn;
 
     @Override
     public View onCreateView(LayoutInflater inflater, ViewGroup container,
@@ -120,6 +129,17 @@ public class DynamicFragment extends Fragment {
                 @Override
                 public void onClick(View v) {
                     showPublishDialog();
+                }
+            });
+        }
+
+        // 生放送按钮：跳转正在直播的关注房间列表
+        View btnLive = view.findViewById(R.id.btn_live_list);
+        if (btnLive != null) {
+            btnLive.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    startActivity(new Intent(getActivity(), LiveRoomListActivity.class));
                 }
             });
         }
@@ -390,14 +410,42 @@ public class DynamicFragment extends Fragment {
             return;
         }
 
+        pendingDynamicImages.clear();
+
+        // 文字输入 + 底部"添加图片"按钮行的垂直容器
+        android.widget.LinearLayout panel = new android.widget.LinearLayout(getActivity());
+        panel.setOrientation(android.widget.LinearLayout.VERTICAL);
+
         final EditText input = new EditText(getActivity());
         input.setHint(getString(R.string.dynamicfragment_hint_input));
         input.setLines(3);
         input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(1000)});
+        panel.addView(input);
+
+        dialogImageBtn = new TextView(getActivity());
+        dialogImageBtn.setText(getString(R.string.dynamicfragment_add_image));
+        dialogImageBtn.setTextColor(0xFFD86DA5);
+        dialogImageBtn.setTextSize(14);
+        dialogImageBtn.setPadding(dp(8), dp(6), dp(8), dp(2));
+        dialogImageBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (pendingDynamicImages.size() >= MAX_DYNAMIC_IMAGES) {
+                    showToast(getString(R.string.dynamicfragment_image_limit));
+                    return;
+                }
+                Intent pick = new Intent(Intent.ACTION_GET_CONTENT);
+                pick.setType("image/*");
+                startActivityForResult(
+                        Intent.createChooser(pick, getString(R.string.dynamicfragment_add_image)),
+                        REQUEST_PICK_DYNAMIC_IMAGE);
+            }
+        });
+        panel.addView(dialogImageBtn);
 
         android.app.AlertDialog dlg = new AlertDialog.Builder(tv.biliclassic.util.SdkHelper.dialogContext(DialogUtil.wrap(getActivity())))
                 .setTitle(getString(R.string.dynamicfragment_btn_send))
-                .setView(input)
+                .setView(panel)
                 .setPositiveButton(getString(R.string.dynamicfragment_btn_ok),
                         new DialogInterface.OnClickListener() {
                             @Override
@@ -411,7 +459,7 @@ public class DynamicFragment extends Fragment {
                     @Override
                     public void onClick(View v) {
                         String text = input.getText().toString().trim();
-                        if (text == null || text.length() == 0) {
+                        if ((text == null || text.length() == 0) && pendingDynamicImages.isEmpty()) {
                             showToast(getString(R.string.dynamicfragment_toast_empty));
                             return;
                         }
@@ -420,17 +468,24 @@ public class DynamicFragment extends Fragment {
                 });
     }
 
+    /** dp → px（发布面板内间距用） */
+    private int dp(int v) {
+        return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
+    }
+
     private void publish(final String content) {
         if (getActivity() == null || publishing) return;
         publishing = true;
         showToast(getString(R.string.dynamicfragment_toast_sending));
 
+        // 快照待发图片，发布期间再次选图不会影响本次提交
+        final ArrayList<String> images = new ArrayList<String>(pendingDynamicImages);
         new Thread(new Runnable() {
             @Override
             public void run() {
                 int code;
                 try {
-                    code = DynamicApi.publishText(content);
+                    code = DynamicApi.publishImage(content, buildAttachPicJson(images));
                 } catch (Exception e) {
                     code = -1;
                 }
@@ -441,16 +496,103 @@ public class DynamicFragment extends Fragment {
                         publishing = false;
                         if (getActivity() == null) return;
                         if (fCode == 0) {
+                            pendingDynamicImages.clear();
+                            updateDialogImageBtn();
                             showToast(getString(R.string.dynamicfragment_toast_success));
                             loadFeed();
                         } else {
+                            String msg = DynamicApi.getLastPublishMessage();
                             showToast(getString(R.string.dynamicfragment_toast_fail)
-                                    + " (" + fCode + ")");
+                                    + " (" + fCode + ")"
+                                    + (msg != null && msg.length() > 0 ? "：" + msg : ""));
                         }
                     }
                 });
             }
         }).start();
+    }
+
+    /** 把已上传图片的 JSON 列表拼成 attach_pic 参数（字段与 upload_bfs 返回一致） */
+    private static String buildAttachPicJson(ArrayList<String> images) {
+        if (images.isEmpty()) return null;
+        org.json.JSONArray arr = new org.json.JSONArray();
+        for (int i = 0; i < images.size(); i++) {
+            try {
+                org.json.JSONObject imgData = new org.json.JSONObject(images.get(i));
+                org.json.JSONObject pic = new org.json.JSONObject();
+                pic.put("img_src", imgData.optString("image_url", ""));
+                pic.put("img_width", imgData.optInt("image_width", 0));
+                pic.put("img_height", imgData.optInt("image_height", 0));
+                pic.put("img_size", imgData.optDouble("img_size", 0));
+                arr.put(pic);
+            } catch (Exception ignored) {
+            }
+        }
+        return arr.length() > 0 ? arr.toString() : null;
+    }
+
+    private void updateDialogImageBtn() {
+        if (dialogImageBtn != null) {
+            dialogImageBtn.setText(pendingDynamicImages.isEmpty()
+                    ? getString(R.string.dynamicfragment_add_image)
+                    : getString(R.string.dynamicfragment_add_image)
+                      + "(" + pendingDynamicImages.size() + ")");
+        }
+    }
+
+    @Override
+    public void onActivityResult(int requestCode, int resultCode, android.content.Intent data) {
+        if (requestCode == REQUEST_PICK_DYNAMIC_IMAGE
+                && resultCode == android.app.Activity.RESULT_OK && data != null) {
+            final android.net.Uri imageUri = data.getData();
+            final android.app.Activity activity = getActivity();
+            if (imageUri != null && activity != null) {
+                new Thread(new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            java.io.InputStream is = activity.getContentResolver().openInputStream(imageUri);
+                            if (is == null) throw new IllegalStateException("无法读取所选图片");
+                            byte[] imageBytes = NetWorkUtil.readStream(is);
+                            is.close();
+
+                            // 原图直传（与评论发图一致）：按 MIME 推断扩展名
+                            String mimeType = activity.getContentResolver().getType(imageUri);
+                            String ext = "jpg";
+                            if (mimeType != null) {
+                                if (mimeType.contains("png")) ext = "png";
+                                else if (mimeType.contains("gif")) ext = "gif";
+                                else if (mimeType.contains("webp")) ext = "webp";
+                            }
+                            String fileName = "dynamic_" + System.currentTimeMillis() + "." + ext;
+
+                            final String resultJson = tv.biliclassic.api.ReplyApi.uploadReplyImage(
+                                    0, imageBytes, fileName);
+                            if (resultJson == null) {
+                                throw new IllegalStateException(getString(R.string.image_upload_failed));
+                            }
+                            pendingDynamicImages.add(resultJson);
+                            activity.runOnUiThread(new Runnable() {
+                                @Override
+                                public void run() {
+                                    updateDialogImageBtn();
+                                    showToast(getString(R.string.dynamicfragment_image_uploaded)
+                                            + " (" + pendingDynamicImages.size() + ")");
+                                }
+                            });
+                        } catch (final Exception e) {
+                            activity.runOnUiThread(new Runnable() {
+                                @Override
+                                public void run() {
+                                    showToast("图片上传失败: " + e.getMessage());
+                                }
+                            });
+                        }
+                    }
+                }).start();
+            }
+        }
+        super.onActivityResult(requestCode, resultCode, data);
     }
 
     private void postUi(Runnable r) {

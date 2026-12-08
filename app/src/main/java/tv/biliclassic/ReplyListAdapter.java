@@ -14,7 +14,6 @@ import android.graphics.drawable.Drawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Vibrator;
-import android.view.Gravity;
 import android.text.ClipboardManager;
 import android.text.SpannableString;
 import android.text.SpannableStringBuilder;
@@ -56,6 +55,7 @@ public class ReplyListAdapter extends BaseObservableAdapter<ReplyListActivity.Re
     private Handler mainHandler = new Handler(Looper.getMainLooper());
     private Set<Long> expandedRpids = new HashSet<Long>();
     private float mDensity;
+    private final SimpleDateFormat replyTimeFormat = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA);
 
     private long mOid;
     private int mReplyType = 1;
@@ -217,12 +217,10 @@ public class ReplyListAdapter extends BaseObservableAdapter<ReplyListActivity.Re
         holder.oid = mOid;
         holder.rpid = rd.rpid;
 
-        if (rd.time > 0) {
-            SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA);
-            holder.time.setText(sdf.format(new Date(rd.time * 1000)));
-        } else {
-            holder.time.setText("刚刚");
+        if (rd.timeLabel == null) {
+            rd.timeLabel = rd.time > 0 ? replyTimeFormat.format(new Date(rd.time * 1000)) : "刚刚";
         }
+        holder.time.setText(rd.timeLabel);
 
         // 显示点赞数
         if (holder.likeCount != null) {
@@ -335,88 +333,18 @@ public class ReplyListAdapter extends BaseObservableAdapter<ReplyListActivity.Re
             });
         }
 
-        // 显示图片
-        if (holder.pictureContainer != null) {
-            if (rd.pictureList != null && rd.pictureList.size() > 0) {
-                holder.pictureContainer.removeAllViews();
-                holder.pictureContainer.setVisibility(View.VISIBLE);
-
-                boolean expanded = expandedRpids.contains(rd.rpid);
-                int showCount = expanded ? Math.min(rd.pictureList.size(), 9) : Math.min(rd.pictureList.size(), 3);
-                int imgSize = DeviceUtil.dpToPx(80);
-                int margin = DeviceUtil.dpToPx(4);
-
-                holder.pictureContainer.setOrientation(LinearLayout.VERTICAL);
-                int cols = 3;
-                for (int i = 0; i < showCount; i++) {
-                    if (i % cols == 0) {
-                        LinearLayout row = new LinearLayout(context);
-                        row.setOrientation(LinearLayout.HORIZONTAL);
-                        holder.pictureContainer.addView(row);
-                    }
-                    LinearLayout row = (LinearLayout) holder.pictureContainer.getChildAt(
-                            holder.pictureContainer.getChildCount() - 1);
-
-                    final String imgUrl = rd.pictureList.get(i);
-                    final int clickIndex = i;
-                    ImageView imgView = new ImageView(context);
-                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(imgSize, imgSize);
-                    lp.rightMargin = margin;
-                    lp.bottomMargin = (i / cols < (showCount - 1) / cols) ? margin : 0;
-                    imgView.setLayoutParams(lp);
-                    imgView.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                    imgView.setImageResource(R.drawable.bili_default_image_tv_with_bg);
-                    row.addView(imgView);
-                    loadReplyImage(imgView, imgUrl);
-                    imgView.setOnClickListener(new View.OnClickListener() {
-                        @Override
-                        public void onClick(View v) {
-                            Intent intent = new Intent(context, ImageViewerActivity.class);
-                            intent.putStringArrayListExtra("imageList", new ArrayList<String>(rd.pictureList));
-                            intent.putExtra("index", clickIndex);
-                            context.startActivity(intent);
-                        }
-                    });
+        if (holder.pictureGrid == null && holder.pictureContainer != null
+                && rd.pictureList != null && !rd.pictureList.isEmpty()) {
+            holder.pictureGrid = new ReplyPictureGrid(holder.pictureContainer, new ReplyPictureGrid.ExpansionListener() {
+                @Override
+                public void onExpansionChanged(boolean expanded) {
+                    if (expanded) expandedRpids.add(h2.rpid);
+                    else expandedRpids.remove(h2.rpid);
                 }
-
-                if (rd.pictureList.size() > 3) {
-                    View toggleView;
-                    if (!expanded) {
-                        TextView moreTv = new TextView(context);
-                        moreTv.setText("+" + (rd.pictureList.size() - 3));
-                        moreTv.setTextSize(14);
-                        moreTv.setTextColor(0xFFFFFFFF);
-                        moreTv.setGravity(Gravity.CENTER);
-                        tv.biliclassic.util.UiSkin.setBgColorKeepPadding(moreTv, 0x88000000);
-                        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(imgSize, imgSize);
-                        lp.leftMargin = margin;
-                        moreTv.setLayoutParams(lp);
-                        toggleView = moreTv;
-                    } else {
-                        TextView collapseTv = new TextView(context);
-                        collapseTv.setText("收起");
-                        collapseTv.setTextSize(12);
-                        collapseTv.setTextColor(0xFFD86DA5);
-                        collapseTv.setGravity(Gravity.CENTER);
-                        collapseTv.setPadding(0, DeviceUtil.dpToPx(4), 0, 0);
-                        toggleView = collapseTv;
-                    }
-                    toggleView.setOnClickListener(new View.OnClickListener() {
-                        @Override
-                        public void onClick(View v) {
-                            if (expandedRpids.contains(rd.rpid)) {
-                                expandedRpids.remove(rd.rpid);
-                            } else {
-                                expandedRpids.add(rd.rpid);
-                            }
-                            notifyDataSetChanged();
-                        }
-                    });
-                    holder.pictureContainer.addView(toggleView);
-                }
-            } else {
-                holder.pictureContainer.setVisibility(View.GONE);
-            }
+            });
+        }
+        if (holder.pictureGrid != null) {
+            holder.pictureGrid.bind(rd.pictureList, expandedRpids.contains(rd.rpid));
         }
 
         holder.avatar.setImageResource(R.drawable.bili_default_avatar);
@@ -461,10 +389,6 @@ public class ReplyListAdapter extends BaseObservableAdapter<ReplyListActivity.Re
         return convertView;
     }
 
-    private void loadReplyImage(final ImageView imageView, String urlStr) {
-        ImageLoader.bind(imageView, urlStr, R.drawable.bili_default_image_tv_with_bg, 80, 80);
-    }
-
     private void addAvatarBorder(ImageView imageView) {
         if (imageView == null) return;
         try {
@@ -475,21 +399,14 @@ public class ReplyListAdapter extends BaseObservableAdapter<ReplyListActivity.Re
         } catch (Exception e) {}
     }
     private void vibrateLongPress() {
-        try {
-            Vibrator vibrator = (Vibrator) context.getSystemService(Context.VIBRATOR_SERVICE);
-            if (vibrator != null) vibrator.vibrate(40);
-        } catch (Throwable ignored) {
-        }
+        tv.biliclassic.util.HapticFeedback.vibrateLongPress(context);
     }
 
     private void copyToClipboard(String text) {
         if (text != null && text.length() > 0) {
             ClipboardManager clipboard = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
             clipboard.setText(text);
-            try {
-                Vibrator vibrator = (Vibrator) context.getSystemService(Context.VIBRATOR_SERVICE);
-                if (vibrator != null) vibrator.vibrate(50);
-            } catch (Exception e) { e.printStackTrace(); }
+            tv.biliclassic.util.HapticFeedback.vibrateMenu(context);
             Toast.makeText(context, context.getString(R.string.replylistactivity_toast_5df2_1), Toast.LENGTH_SHORT).show();
         }
     }
@@ -549,6 +466,7 @@ public class ReplyListAdapter extends BaseObservableAdapter<ReplyListActivity.Re
         TextView likeCount;
         TextView replyButton;
         LinearLayout pictureContainer;
+        ReplyPictureGrid pictureGrid;
         String copyText;
         Runnable longPressRunnable;
         long mid;

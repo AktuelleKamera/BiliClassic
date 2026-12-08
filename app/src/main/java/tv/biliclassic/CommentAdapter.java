@@ -629,21 +629,14 @@ public class CommentAdapter extends BaseObservableAdapter<CommentFragment.Commen
     }
 
     private void vibrateLongPress() {
-        try {
-            Vibrator vibrator = (Vibrator) context.getSystemService(Context.VIBRATOR_SERVICE);
-            if (vibrator != null) vibrator.vibrate(40);
-        } catch (Throwable ignored) {
-        }
+        tv.biliclassic.util.HapticFeedback.vibrateLongPress(context);
     }
 
     private void copyToClipboard(String text) {
         if (text != null && text.length() > 0) {
             ClipboardManager clipboard = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
             clipboard.setText(text);
-            try {
-                Vibrator vibrator = (Vibrator) context.getSystemService(Context.VIBRATOR_SERVICE);
-                if (vibrator != null) vibrator.vibrate(50);
-            } catch (Exception e) { e.printStackTrace(); }
+            tv.biliclassic.util.HapticFeedback.vibrateMenu(context);
             Toast.makeText(context, context.getString(R.string.replylistactivity_toast_5df2_1), Toast.LENGTH_SHORT).show();
         }
     }

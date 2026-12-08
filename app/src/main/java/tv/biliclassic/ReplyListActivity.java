@@ -68,7 +68,7 @@ public class ReplyListActivity extends BaseActivity {
     private TextView tvPageTitle;
     private TextView tvEmpty;
     private View rootCommentView;
-    private LinearLayout mRootPictureContainer;
+    private View replyHeader;
 
     private long aid;
     private String bvid;
@@ -83,7 +83,6 @@ public class ReplyListActivity extends BaseActivity {
     private int totalReplyCount;
     private boolean rootLiked;
     private boolean rootIsTop;
-    private boolean rootPictureExpanded = false;
     private int mRootLikeCount;
 
     private List<ReplyData> allReplies = new ArrayList<ReplyData>();
@@ -130,13 +129,13 @@ public class ReplyListActivity extends BaseActivity {
                 return true;
             }
             if (mNavIndex <= 0) {
-                mNavOnRoot = true;
+                mNavOnRoot = rootCommentView.getVisibility() == View.VISIBLE;
                 mNavIndex = 0;
             } else {
                 mNavIndex--;
             }
             applyNavHighlight();
-            lv.setSelection(Math.max(0, mNavIndex - 1));
+            lv.setSelection(mNavOnRoot ? 0 : lv.getHeaderViewsCount() + mNavIndex);
             return true;
         } else if (action == tv.biliclassic.util.KeyBindingUtil.ACTION_DOWN) {
             if (mNavOnRoot) {
@@ -155,7 +154,7 @@ public class ReplyListActivity extends BaseActivity {
                 return true;
             }
             applyNavHighlight();
-            lv.setSelection(Math.max(0, mNavIndex));
+            lv.setSelection(lv.getHeaderViewsCount() + mNavIndex);
             return true;
         } else if (action == tv.biliclassic.util.KeyBindingUtil.ACTION_CONFIRM) {
             if (mNavOnRoot) {
@@ -211,11 +210,13 @@ public class ReplyListActivity extends BaseActivity {
         mNight = tv.biliclassic.util.UiSkin.isNight();
         initRoundTitleBar();
 
-        tvTitle = (TextView) findViewById(R.id.tv_reply_list_title);
         tvPageTitle = (TextView) findViewById(R.id.tv_page_title);
         lv = (ListView) findViewById(R.id.lv_replies);
-        tvEmpty = (TextView) findViewById(R.id.tv_empty);
-        rootCommentView = findViewById(R.id.root_comment);
+        replyHeader = getLayoutInflater().inflate(R.layout.header_reply_list, lv, false);
+        tvTitle = (TextView) replyHeader.findViewById(R.id.tv_reply_list_title);
+        tvEmpty = (TextView) replyHeader.findViewById(R.id.tv_empty);
+        rootCommentView = replyHeader.findViewById(R.id.root_comment);
+        lv.addHeaderView(replyHeader, null, false);
 
         ImageView btnBack = (ImageView) findViewById(R.id.btn_back);
         if (btnBack != null) {
@@ -313,11 +314,11 @@ public class ReplyListActivity extends BaseActivity {
         if (tvEmpty != null) {
             tvEmpty.setTextColor(0xFFCCCCCC);
         }
-        View gap = findViewById(R.id.reply_separator_gap);
+        View gap = replyHeader.findViewById(R.id.reply_separator_gap);
         if (gap != null) {
             gap.setBackgroundColor(0xFF2A2A2A);
         }
-        View line = findViewById(R.id.reply_separator_line);
+        View line = replyHeader.findViewById(R.id.reply_separator_line);
         if (line != null) {
             line.setBackgroundColor(0xFF333333);
         }
@@ -345,13 +346,11 @@ public class ReplyListActivity extends BaseActivity {
 
             ImageView rootAvatar = (ImageView) rootCommentView.findViewById(R.id.avatar);
             TextView rootUserNameView = (TextView) rootCommentView.findViewById(R.id.user_name);
-            final TextView rootMsgView = (TextView) rootCommentView.findViewById(R.id.message);
+            TextView rootMsgView = (TextView) rootCommentView.findViewById(R.id.message);
             TextView rootTimeView = (TextView) rootCommentView.findViewById(R.id.time);
-            mRootPictureContainer = (LinearLayout) rootCommentView.findViewById(R.id.picture_container);
             final TextView rootLikeCount = (TextView) rootCommentView.findViewById(R.id.like_count);
             TextView rootReplyBtn = (TextView) rootCommentView.findViewById(R.id.reply_button);
             final ImageView rootLikeIcon = (ImageView) rootCommentView.findViewById(R.id.like_icon);
-            final TextView rootExpandBtn = (TextView) rootCommentView.findViewById(R.id.btn_expand);
 
             rootUserNameView.setText(rootUserName);
             String rootMsg = rootCommentMessage;
@@ -372,55 +371,6 @@ public class ReplyListActivity extends BaseActivity {
                 rootTimeView.setText(sdf.format(new Date(rootTime * 1000)));
             } else {
                 rootTimeView.setText(getString(R.string.just_now));
-            }
-
-            // 根评论展开/收起（隐藏再显示，不闪烁）
-            if (rootExpandBtn != null) {
-                rootExpandBtn.setVisibility(View.GONE);
-                rootMsgView.setMaxLines(3);
-                rootMsgView.setEllipsize(android.text.TextUtils.TruncateAt.END);
-
-                // 先隐藏内容，测完再显示
-                rootMsgView.setVisibility(View.INVISIBLE);
-                rootMsgView.setMaxLines(Integer.MAX_VALUE);
-                rootMsgView.setEllipsize(null);
-                rootMsgView.requestLayout();
-
-                rootMsgView.post(new Runnable() {
-                    @Override
-                    public void run() {
-                        int fullLineCount = rootMsgView.getLineCount();
-
-                        // 恢复限制
-                        rootMsgView.setMaxLines(3);
-                        rootMsgView.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                        rootMsgView.setVisibility(View.VISIBLE);
-
-                        if (fullLineCount > 3) {
-                            rootExpandBtn.setVisibility(View.VISIBLE);
-                        } else {
-                            rootExpandBtn.setVisibility(View.GONE);
-                        }
-                    }
-                });
-
-                rootExpandBtn.setOnClickListener(new View.OnClickListener() {
-                    private boolean isExpanded = false;
-
-                    @Override
-                    public void onClick(View v) {
-                        isExpanded = !isExpanded;
-                        if (isExpanded) {
-                            rootMsgView.setMaxLines(Integer.MAX_VALUE);
-                            rootMsgView.setEllipsize(null);
-                            rootExpandBtn.setText(getString(R.string.common_collapse));
-                        } else {
-                            rootMsgView.setMaxLines(3);
-                            rootMsgView.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                            rootExpandBtn.setText(getString(R.string.common_expand));
-                        }
-                    }
-                });
             }
 
             // 点赞数
@@ -451,11 +401,7 @@ public class ReplyListActivity extends BaseActivity {
                                 @Override
                                 public void run() {
                                     mIsLongPress = true;
-                                    try {
-                                        Vibrator vibrator = (Vibrator) getSystemService(VIBRATOR_SERVICE);
-                                        if (vibrator != null) vibrator.vibrate(40);
-                                    } catch (Throwable ignored) {
-                                    }
+                                    tv.biliclassic.util.HapticFeedback.vibrateLongPress(ReplyListActivity.this);
                                     // 长按已触发：立即恢复背景。手指抬起的事件可能被
                                     // 对话框窗口吃掉（UP/CANCEL 丢失），根评论是静态 View
                                     // 永不重绑，不恢复会高亮永久卡死
@@ -474,10 +420,7 @@ public class ReplyListActivity extends BaseActivity {
                                                     if (which == 0) {
                                                         ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
                                                         clipboard.setText(text);
-                                                        try {
-                                                            Vibrator vibrator = (Vibrator) getSystemService(VIBRATOR_SERVICE);
-                                                            if (vibrator != null) vibrator.vibrate(50);
-                                                        } catch (Exception e) { e.printStackTrace(); }
+                                                        tv.biliclassic.util.HapticFeedback.vibrateMenu(ReplyListActivity.this);
                                                         Toast.makeText(ReplyListActivity.this, ReplyListActivity.this.getString(R.string.replylistactivity_toast_5df2_1), Toast.LENGTH_SHORT).show();
                                                     } else if (which == 1) {
                                                         deleteRootComment();
@@ -488,10 +431,7 @@ public class ReplyListActivity extends BaseActivity {
                                         } else {
                                             ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
                                             clipboard.setText(text);
-                                            try {
-                                                Vibrator vibrator = (Vibrator) getSystemService(VIBRATOR_SERVICE);
-                                                if (vibrator != null) vibrator.vibrate(50);
-                                            } catch (Exception e) { e.printStackTrace(); }
+                                            tv.biliclassic.util.HapticFeedback.vibrateMenu(ReplyListActivity.this);
                                             Toast.makeText(ReplyListActivity.this, ReplyListActivity.this.getString(R.string.replylistactivity_toast_5df2_1), Toast.LENGTH_SHORT).show();
                                         }
                                     }
@@ -520,7 +460,10 @@ public class ReplyListActivity extends BaseActivity {
             loadAvatar(rootAvatar, rootAvatarUrl);
 
             // 图片
-            updateRootPictures();
+            if (rootPictureList != null && !rootPictureList.isEmpty()) {
+                LinearLayout pictures = (LinearLayout) rootCommentView.findViewById(R.id.picture_container);
+                new ReplyPictureGrid(pictures, null).bind(rootPictureList, false);
+            }
 
             // 点赞点击
             final long mid = SharedPreferencesUtil.getLong("mid", 0);
@@ -653,8 +596,9 @@ public class ReplyListActivity extends BaseActivity {
         lv.setOnItemClickListener(new AdapterView.OnItemClickListener() {
             @Override
             public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
-                if (position < 0 || position >= allReplies.size()) return;
-                ReplyData rd = allReplies.get(position);
+                Object item = parent.getItemAtPosition(position);
+                if (!(item instanceof ReplyData)) return;
+                ReplyData rd = (ReplyData) item;
                 if (rd.mid != 0) {
                     Intent intent = new Intent(ReplyListActivity.this, UserProfileActivity.class);
                     intent.putExtra("mid", rd.mid);
@@ -666,8 +610,9 @@ public class ReplyListActivity extends BaseActivity {
         lv.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
             @Override
             public boolean onItemLongClick(AdapterView<?> parent, View view, int position, long id) {
-                if (position < 0 || position >= allReplies.size()) return false;
-                ReplyData rd = allReplies.get(position);
+                Object item = parent.getItemAtPosition(position);
+                if (!(item instanceof ReplyData)) return false;
+                ReplyData rd = (ReplyData) item;
                 showReplyDialog(rd);
                 return true;
             }
@@ -682,7 +627,7 @@ public class ReplyListActivity extends BaseActivity {
                         adapter.setScrolling(false);
                         // 滚动结束：保持高亮隐藏，等待再次按键恢复
                     }
-                    int lastVisible = view.getLastVisiblePosition();
+                    int lastVisible = view.getLastVisiblePosition() - lv.getHeaderViewsCount();
                     int dataCount = adapter.getCount();
                     if (lastVisible >= dataCount - 1 && !isLoading && !isEnd && dataCount > 0) {
                         loadReplies();
@@ -699,95 +644,16 @@ public class ReplyListActivity extends BaseActivity {
             @Override
             public void onScroll(AbsListView view, int firstVisibleItem, int visibleItemCount, int totalItemCount) {
                 if (!isLoading && !isEnd && totalItemCount > 0) {
-                    int lastVisible = firstVisibleItem + visibleItemCount;
+                    int lastVisible = firstVisibleItem + visibleItemCount - 1 - lv.getHeaderViewsCount();
                     int dataCount = adapter.getCount();
-                    if (lastVisible >= dataCount - 2) {
+                    if (dataCount > 0 && lastVisible >= Math.max(0, dataCount - 2)) {
                         loadReplies();
                     }
                 }
             }
         });
 
-        lv.setVisibility(View.GONE);
         tvEmpty.setVisibility(View.GONE);
-    }
-
-    private void updateRootPictures() {
-        if (rootPictureList == null || rootPictureList.size() == 0) {
-            if (mRootPictureContainer != null) mRootPictureContainer.setVisibility(View.GONE);
-            return;
-        }
-        mRootPictureContainer.removeAllViews();
-        mRootPictureContainer.setVisibility(View.VISIBLE);
-
-        int showCount = rootPictureExpanded ? Math.min(rootPictureList.size(), 9) : Math.min(rootPictureList.size(), 3);
-        int imgSize = DeviceUtil.dpToPx(80);
-        int margin = DeviceUtil.dpToPx(4);
-
-        mRootPictureContainer.setOrientation(LinearLayout.VERTICAL);
-        for (int i = 0; i < showCount; i++) {
-            if (i % 3 == 0) {
-                LinearLayout row = new LinearLayout(this);
-                row.setOrientation(LinearLayout.HORIZONTAL);
-                mRootPictureContainer.addView(row);
-            }
-            LinearLayout row = (LinearLayout) mRootPictureContainer.getChildAt(
-                    mRootPictureContainer.getChildCount() - 1);
-
-            final String imgUrl = rootPictureList.get(i);
-            final int clickIndex = i;
-            ImageView imgView = new ImageView(this);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(imgSize, imgSize);
-            lp.rightMargin = margin;
-            lp.bottomMargin = (i / 3 < (showCount - 1) / 3) ? margin : 0;
-            imgView.setLayoutParams(lp);
-            imgView.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            imgView.setImageResource(R.drawable.bili_default_image_tv_with_bg);
-            row.addView(imgView);
-            loadImage(imgView, imgUrl);
-            imgView.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    Intent intent = new Intent(ReplyListActivity.this, ImageViewerActivity.class);
-                    intent.putStringArrayListExtra("imageList", new ArrayList<String>(rootPictureList));
-                    intent.putExtra("index", clickIndex);
-                    startActivity(intent);
-                }
-            });
-        }
-
-        if (rootPictureList.size() > 3) {
-            View toggleView;
-            if (!rootPictureExpanded) {
-                TextView moreTv = new TextView(this);
-                moreTv.setText("+" + (rootPictureList.size() - 3));
-                moreTv.setTextSize(14);
-                moreTv.setTextColor(0xFFFFFFFF);
-                moreTv.setGravity(Gravity.CENTER);
-                moreTv.setBackgroundColor(0x88000000);
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(imgSize, imgSize);
-                lp.leftMargin = margin;
-                moreTv.setLayoutParams(lp);
-                toggleView = moreTv;
-            } else {
-                TextView collapseTv = new TextView(this);
-                collapseTv.setText(getString(R.string.common_collapse));
-                collapseTv.setTextSize(12);
-                collapseTv.setTextColor(0xFFD86DA5);
-                collapseTv.setGravity(Gravity.CENTER);
-                collapseTv.setPadding(0, DeviceUtil.dpToPx(4), 0, 0);
-                toggleView = collapseTv;
-            }
-            final View fToggle = toggleView;
-            fToggle.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    rootPictureExpanded = !rootPictureExpanded;
-                    updateRootPictures();
-                }
-            });
-            mRootPictureContainer.addView(fToggle);
-        }
     }
 
     private void loadReplies() {
@@ -803,7 +669,6 @@ public class ReplyListActivity extends BaseActivity {
 
         tvEmpty.setVisibility(View.GONE);
         footerBar.showLoading();
-        final boolean firstPage = allReplies.size() == 0;
 
         new Thread(new Runnable() {
             @Override
@@ -868,22 +733,15 @@ public class ReplyListActivity extends BaseActivity {
                             }
 
                             allReplies.addAll(newReplies);
-                            adapter.notifyDataSetChanged();
-
                             int count = totalReplyCount > 0 ? totalReplyCount : allReplies.size();
                             tvTitle.setText("全部回复（" + count + "条）");
 
-                            lv.setVisibility(View.VISIBLE);
                             tvEmpty.setVisibility(View.GONE);
 
                             isEnd = isEndNow;
                             pagination = nextPagination;
 
-                            // 触摸用户不预选高亮（选中态会常驻不消失）；
-                            // 按键用户首次按方向键时由 dispatchKeyEvent 从第一条/根评论开始
-                            if (firstPage && allReplies.size() > 0 && mNavIndex < 0) {
-                                lv.setSelection(0);
-                            }
+                            adapter.notifyDataSetChanged();
 
                             if (isEnd || newCount == 0) {
                                 footerBar.hide();
@@ -946,10 +804,6 @@ public class ReplyListActivity extends BaseActivity {
     private void loadAvatar(final ImageView imageView, String urlStr) {
         ImageLoader.bind(imageView, urlStr, R.drawable.bili_default_avatar, 48, 48);
         addAvatarBorder(imageView);
-    }
-
-    private void loadImage(final ImageView imageView, String urlStr) {
-        ImageLoader.bind(imageView, urlStr, R.drawable.bili_default_image_tv_with_bg, 80, 80);
     }
 
     private void addAvatarBorder(ImageView imageView) {
@@ -1181,6 +1035,7 @@ public class ReplyListActivity extends BaseActivity {
         long root;
         long parent;
         long time;
+        String timeLabel;
         int likeCount;
         boolean liked;
         boolean isTop;

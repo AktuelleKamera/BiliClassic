@@ -247,6 +247,14 @@ public class DynamicAdapter extends BaseObservableAdapter<Dynamic> {
                 openDetail(d.dynamicId);
             }
         });
+        root.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override
+            public boolean onLongClick(View v) {
+                if (!d.canDelete || listener == null) return false;
+                listener.onDelete(d);
+                return true;
+            }
+        });
     }
 
     private String safeLabel(Dynamic d) {
@@ -356,8 +364,7 @@ public class DynamicAdapter extends BaseObservableAdapter<Dynamic> {
     private void loadBitmap(final ImageView iv, String rawUrl, final int w, final int h,
                             final int defaultRes) {
         if (iv == null) return;
-        float density = context.getResources().getDisplayMetrics().density;
-        ImageLoader.bind(iv, rawUrl, defaultRes, Math.round(w / density), Math.round(h / density));
+        ImageLoader.bindPixels(iv, rawUrl, defaultRes, w, h);
     }
 
     public void clearCache() {

@@ -28,6 +28,7 @@ import tv.biliclassic.model.Dynamic;
 import tv.biliclassic.model.VideoCard;
 import tv.biliclassic.util.DmImgParamUtil;
 import tv.biliclassic.util.NetWorkUtil;
+import tv.biliclassic.util.SharedPreferencesUtil;
 
 /**
  * 动态相关接口：获取关注动态列表、发布文字动态、点赞、删除
@@ -140,15 +141,205 @@ public class DynamicApi {
      * @return 0 表示成功，其他为B站错误码；-1 表示请求或解析失败
      */
     public static int publishText(String content) throws IOException {
+        return publish(content, null);
+    }
+
+    /**
+     * 发布结果实际走的路径（供 UI 提示是否真的带上了图）。
+     * 值域见 PATH_* 常量；非发布操作不覆盖该值。
+     */
+    public static final String PATH_NEW_API = "new_api";
+    public static final String PATH_OLD_PICTURE = "old_picture";
+    public static final String PATH_OLD_TEXT_ONLY = "old_text_only";
+    public static final String PATH_UNKNOWN = "unknown";
+
+    /** 最近一次 publish/publishImage 实际成功的路径，失败时为 null */
+    private static volatile String sLastPublishPath = null;
+
+    /** 最近一次发布被服务端拒绝的错误码（失败时才有意义），否则 -1 */
+    private static volatile int sLastPublishErrorCode = -1;
+
+    /** 最近一次服务端返回的 message（供 UI 显示具体原因） */
+    private static volatile String sLastPublishMessage = "";
+
+    public static String getLastPublishPath() {
+        return sLastPublishPath;
+    }
+
+    public static int getLastPublishErrorCode() {
+        return sLastPublishErrorCode;
+    }
+
+    public static String getLastPublishMessage() {
+        return sLastPublishMessage;
+    }
+
+    /** 记录服务端返回的 message，供 UI 展示具体失败原因 */
+    private static void captureMessage(JSONObject result) {
+        if (result == null) return;
+        String msg = result.optString("message", "");
+        if (msg != null && msg.length() > 0) {
+            sLastPublishMessage = msg;
+        }
+    }
+
+    /**
+     * 发布带图动态。图片先用 ReplyApi.uploadReplyImage（biz=new_dyn）上传，
+     * 拿到 {"image_url","image_width","image_height","img_size"} 后随发布请求提交。
+     *
+     * 带图只走新接口 POST x/dynamic/feed/create/dyn（契约参照开源客户端 PiliPlus：
+     * 字段名 pics、scene=2、upload_id/meta 放在 dyn_req 体内，无需 b_wet/WBI）。
+     * 失败后回退老接口 type=2 + pictures（老画册契约）。
+     * 不再静默发纯文字：图没带上就明确失败，避免制造无图动态。
+     *
+     * @param attachPicJson 已上传图片的 JSON 数组文本
+     *                      [{"img_src":...,"img_width":...,"img_height":...,"img_size":...}]；
+     *                      null/空 等价于纯文字
+     * @return 0 表示成功，其他为B站错误码；-1 表示请求或解析失败
+     */
+    public static int publishImage(String content, String attachPicJson) throws IOException {
+        sLastPublishPath = null;
+        sLastPublishErrorCode = -1;
+        sLastPublishMessage = "";
+        boolean hasImages = attachPicJson != null && attachPicJson.length() > 0
+                && !"[]".equals(attachPicJson.trim());
+
+        // 纯文字：老接口（已验证可用）
+        if (!hasImages) {
+            int code = publish(content, null);
+            if (code == 0) {
+                sLastPublishPath = PATH_OLD_TEXT_ONLY;
+            }
+            return code;
+        }
+
+        // 1. 新接口（带图唯一可靠路径）
+        int code = publishViaNewApi(content, attachPicJson);
+        if (code == 0) {
+            sLastPublishPath = PATH_NEW_API;
+            return 0;
+        }
+        sLastPublishErrorCode = code;
+        android.util.Log.w("DynamicApi", "create/dyn 失败 code=" + code
+                + " msg=" + sLastPublishMessage + "，回退老画册接口");
+
+        // 2. 老接口 type=2 + pictures
+        code = publishViaOldPicture(content, attachPicJson);
+        if (code == 0) {
+            sLastPublishPath = PATH_OLD_PICTURE;
+            return 0;
+        }
+        sLastPublishErrorCode = code;
+        android.util.Log.w("DynamicApi", "type=2+pictures 失败 code=" + code
+                + " msg=" + sLastPublishMessage);
+        return sLastPublishErrorCode;
+    }
+
+    /**
+     * 新接口发布（网页端现行契约，参照开源客户端 PiliPlus 的已验证实现）：
+     * POST https://api.bilibili.com/x/dynamic/feed/create/dyn
+     * query: platform=web & csrf & x-bili-device-req-json & x-bili-web-req-json
+     * body:  {"dyn_req":{"content":{"contents":[{"raw_text":...,"type":1,"biz_id":""}]},
+     *         "scene":2, "pics":[...], "upload_id":"mid_ts_rand",
+     *         "meta":{"app_meta":{"from":"create.dynamic.web","mobi_app":"web"}}}}
+     *
+     * 注意：无需 WBI 签名、无需 dm_img_* 指纹、无需 b_wet。
+     * 关键差异（此前误用老契约导致图片被丢弃）：图片字段叫 pics（不是 attach_pic），
+     * scene 为 2（不是 4），upload_id 与 meta 在 body 内（不在 query）。
+     */
+    private static int publishViaNewApi(String content, String attachPicJson) throws IOException {
         try {
             String csrf = NetWorkUtil.getCsrf();
-            String arg = "dynamic_id=0&type=4&rid=0&content="
-                    + URLEncoder.encode(content, "UTF-8")
+            long mid = SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0L);
+
+            String url = "https://api.bilibili.com/x/dynamic/feed/create/dyn?"
+                    + "platform=web&csrf=" + URLEncoder.encode(csrf, "UTF-8")
+                    + "&x-bili-device-req-json="
+                    + URLEncoder.encode("{\"platform\": \"web\", \"device\": \"pc\"}", "UTF-8")
+                    + "&x-bili-web-req-json="
+                    + URLEncoder.encode("{\"spm_id\": \"333.999\"}", "UTF-8");
+
+            JSONObject dynReq = new JSONObject();
+            JSONObject contentObj = new JSONObject();
+            JSONArray contents = new JSONArray();
+            if (content != null && content.length() > 0) {
+                JSONObject textNode = new JSONObject();
+                textNode.put("raw_text", content);
+                textNode.put("type", 1);
+                textNode.put("biz_id", "");
+                contents.put(textNode);
+            }
+            contentObj.put("contents", contents);
+            dynReq.put("content", contentObj);
+            dynReq.put("scene", 2);
+            if (attachPicJson != null && attachPicJson.length() > 0) {
+                dynReq.put("pics", new JSONArray(attachPicJson));
+            }
+            int seq = new java.util.Random().nextInt(9000) + 1000;
+            dynReq.put("upload_id",
+                    mid + "_" + (System.currentTimeMillis() / 1000) + "_" + seq);
+            JSONObject appMeta = new JSONObject();
+            appMeta.put("from", "create.dynamic.web");
+            appMeta.put("mobi_app", "web");
+            JSONObject meta = new JSONObject();
+            meta.put("app_meta", appMeta);
+            dynReq.put("meta", meta);
+
+            JSONObject body = new JSONObject();
+            body.put("dyn_req", dynReq);
+
+            String response = NetWorkUtil.postJson(url, body.toString(), null);
+            android.util.Log.d("DynamicApi", "create/dyn resp: " + response);
+            JSONObject result = new JSONObject(response);
+            captureMessage(result);
+            return result.optInt("code", -1);
+        } catch (IOException e) {
+            throw e;
+        } catch (Exception e) {
+            android.util.Log.w("DynamicApi", "publishViaNewApi 异常: " + e);
+            return -1;
+        }
+    }
+
+    /**
+     * 老接口发布画册（type=2 + pictures），2026-12 实测会被风控拦（4126001），
+     * 保留作回退第 2 级：万一服务端策略变化直接生效。
+     */
+    private static int publishViaOldPicture(String content, String attachPicJson) throws IOException {
+        try {
+            String csrf = NetWorkUtil.getCsrf();
+            JSONArray picArr = new JSONArray(attachPicJson);
+            String arg = "type=2&rid=0&dynamic_id=0"
+                    + "&pictures=" + URLEncoder.encode(picArr.toString(), "UTF-8")
+                    + "&content=" + URLEncoder.encode(content == null ? "" : content, "UTF-8")
                     + "&csrf=" + csrf;
             String response = NetWorkUtil.post(
                     "https://api.vc.bilibili.com/dynamic_svr/v1/dynamic_svr/create",
                     arg, NetWorkUtil.webHeaders);
             JSONObject result = new JSONObject(response);
+            captureMessage(result);
+            return result.optInt("code", -1);
+        } catch (Exception e) {
+            android.util.Log.w("DynamicApi", "publishViaOldPicture 异常: " + e);
+            return -1;
+        }
+    }
+
+    /** create 接口共用实现：attach_pic 非空时附加图片参数 */
+    private static int publish(String content, String attachPicJson) throws IOException {
+        try {
+            String csrf = NetWorkUtil.getCsrf();
+            String arg = "dynamic_id=0&type=4&rid=0&content="
+                    + URLEncoder.encode(content, "UTF-8");
+            if (attachPicJson != null && attachPicJson.length() > 0) {
+                arg += "&attach_pic=" + URLEncoder.encode(attachPicJson, "UTF-8");
+            }
+            arg += "&csrf=" + csrf;
+            String response = NetWorkUtil.post(
+                    "https://api.vc.bilibili.com/dynamic_svr/v1/dynamic_svr/create",
+                    arg, NetWorkUtil.webHeaders);
+            JSONObject result = new JSONObject(response);
+            captureMessage(result);
             return result.optInt("code", -1);
         } catch (IOException e) {
             throw e;
