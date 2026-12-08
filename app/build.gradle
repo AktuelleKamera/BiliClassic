@@ -1,6 +1,12 @@
 apply plugin: 'com.android.application'
 apply plugin: 'AndResGuard'
 
+def pageSize16k = project.hasProperty('pageSize16k')
+def arm64Trial = project.hasProperty('arm64Trial') || pageSize16k
+def dualAbiRelease = project.hasProperty('dualAbiRelease')
+// 默认五 ABI 完整包；arm64Trial/dualAbiRelease 为显式覆盖
+def fiveAbiRelease = !arm64Trial && !dualAbiRelease
+
 android {
     compileSdkVersion 29
     buildToolsVersion '25.0.0'
@@ -14,12 +20,40 @@ android {
         applicationId "tv.biliclassic"
         minSdkVersion 1
         targetSdkVersion 29
-        versionCode 5212
-        versionName "0.5.3-dev"
+        versionCode project.hasProperty('benchmarkVersionCode')
+                ? project.property('benchmarkVersionCode').toInteger() : 5250
+        versionName "0.5.3-alpha"
+        buildConfigField 'boolean', 'PLAYBACK_BENCHMARK',
+                project.hasProperty('benchmarkJniDir') ? 'true' : 'false'
 
         ndk {
-            abiFilters 'armeabi', 'armeabi-v7a', 'arm64-v8a', 'x86', 'mips'
+            if (arm64Trial) {
+                // 显式 trial：单 arm64 试验包
+                abiFilters 'arm64-v8a'
+            } else if (dualAbiRelease) {
+                // 显式双 ABI（armeabi + arm64）非常规测试包
+                abiFilters 'armeabi', 'arm64-v8a'
+            } else {
+                // 默认：五 ABI 完整发布包（与上游一致）
+                abiFilters 'armeabi', 'armeabi-v7a', 'arm64-v8a', 'x86', 'mips'
+            }
         }
+    }
+
+    packagingOptions {
+        if (arm64Trial) {
+            exclude 'lib/armeabi/**'
+            exclude 'lib/armeabi-v7a/**'
+            exclude 'lib/mips/**'
+            exclude 'lib/x86/**'
+        } else if (dualAbiRelease) {
+            exclude 'lib/armeabi-v7a/**'
+            exclude 'lib/mips/**'
+            exclude 'lib/x86/**'
+        }
+        exclude 'lib/mips64/**'
+        exclude 'lib/x86_64/**'
+        exclude 'lib/riscv64/**'
     }
 
     buildTypes {
@@ -91,18 +125,29 @@ if (keystorePropsFile.exists()) {
     keystorePropsFile.withInputStream { keystoreProps.load(it) }
 }
 def sdkDir = android.sdkDirectory
-def buildToolsDir = new File(sdkDir, 'build-tools/33.0.1')
+def buildToolsDir = new File(sdkDir, pageSize16k ? 'build-tools/35.0.0' : 'build-tools/33.0.1')
 def zipalignExe = new File(buildToolsDir, 'zipalign.exe')
 def apksignerJar = new File(buildToolsDir, 'lib/apksigner.jar')
 def javaExe = new File(System.getProperty('java.home'), 'bin/java.exe')
 def resguardApk = new File(buildDir, 'outputs/apk/AndResGuard_app-release-unsigned/app-release-unsigned_unsigned.apk')
 def zopfliUnsigned = new File(buildDir, 'outputs/apk/app-release-zopfli-unsigned.apk')
 def zopfliAligned = new File(buildDir, 'outputs/apk/app-release-zopfli-aligned.apk')
-def finalApk = project.file('app-release.apk')
+def trialReleasePackaging = project.hasProperty('trialReleaseJniDir') || project.hasProperty('trialReleaseApk')
+if (trialReleasePackaging && (!project.hasProperty('trialReleaseJniDir') || !project.hasProperty('trialReleaseApk') ||
+        project.hasProperty('benchmarkJniDir') || project.hasProperty('benchmarkApk'))) {
+    throw new GradleException('Isolated release requires trialReleaseJniDir and trialReleaseApk together')
+}
+def finalApk = project.file(project.findProperty('benchmarkApk') ?: project.findProperty('trialReleaseApk') ?:
+        (arm64Trial ? 'app-release-arm64-v8a-test.apk' :
+                (dualAbiRelease ? 'app-release.apk' : 'app-release-five-abi.apk')))
+def benchmarkPackaging = project.hasProperty('benchmarkJniDir') && project.hasProperty('benchmarkApk')
+def precompressedApk = project.hasProperty('zopfliInputApk')
+        ? project.file(project.property('zopfliInputApk')) : null
 
 task zopfliRepack(type: Exec) {
     group = 'build'
     dependsOn 'resguardRelease'
+    onlyIf { !benchmarkPackaging && precompressedApk == null }
     workingDir rootProject.projectDir
     commandLine 'python', 'tools/zopfli_apk.py',
             '--input', resguardApk.absolutePath,
@@ -112,8 +157,17 @@ task zopfliRepack(type: Exec) {
 task zopfliAlign(type: Exec) {
     group = 'build'
     dependsOn 'zopfliRepack'
-    commandLine zipalignExe.absolutePath, '-f', '4',
-            zopfliUnsigned.absolutePath, zopfliAligned.absolutePath
+    if (pageSize16k) {
+        commandLine zipalignExe.absolutePath, '-P', '16', '-f', '4',
+                (benchmarkPackaging ? resguardApk :
+                        (precompressedApk != null ? precompressedApk : zopfliUnsigned)).absolutePath,
+                zopfliAligned.absolutePath
+    } else {
+        commandLine zipalignExe.absolutePath, '-f', '4',
+                (benchmarkPackaging ? resguardApk :
+                        (precompressedApk != null ? precompressedApk : zopfliUnsigned)).absolutePath,
+                zopfliAligned.absolutePath
+    }
 }
 
 task zopfliSign(type: Exec) {

@@ -39,14 +39,22 @@
 }
 -keep class tv.biliclassic.util.PlayerToastMessageViewHolder { *; }
 
-# Metro 主题：自定义 View（布局 XML android:name 按类名反射恢复）与 Fragment，
-# 混淆会把它们改成单字母类名（如 a），导致 setContentView / FragmentManager 恢复失败；整包 keep
--keep class tv.biliclassic.metro.** { *; }
+# Preserve the Metro XML and fragment restoration entry points.
+-include proguard-metro-size.pro
 
 # Reflective entry points using tv.biliclassic.* class names.
 -keep class tv.biliclassic.util.MediaSessionCallbackImpl { *; }
 -keep class tv.biliclassic.nfc.NfcSyncReader { *; }
 -keep class tv.biliclassic.nfc.NfcSyncHceService { *; }
+-keep class tv.biliclassic.player.danmaku.SimpleDanmakuTimelineGlesRenderer { *; }
+-keep class tv.biliclassic.player.danmaku.DanmakuGlesViewFactory {
+    public static master.flame.danmaku.controller.IDanmakuView create(android.content.Context,int,boolean);
+    public static master.flame.danmaku.controller.IDanmakuView createTexture(android.content.Context,int,boolean);
+}
+-keep class tv.biliclassic.player.danmaku.SimpleDanmakuSharedRenderer {
+    public <init>(tv.biliclassic.player.danmaku.SimpleDanmakuEngine);
+    public boolean drawFrame(long,int,int,int);
+}
 
 # Keep API 12-only crown-scroll implementation behind an SDK guard.
 -keep class tv.biliclassic.util.CrownScrollHelper { *; }

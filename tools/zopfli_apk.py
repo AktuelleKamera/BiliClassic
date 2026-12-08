@@ -1,12 +1,15 @@
 import argparse
 import hashlib
 import os
+import pickle
 import re
 import struct
+import subprocess
+import sys
 import tempfile
+import time
 import zlib
 import zipfile
-from concurrent.futures import ProcessPoolExecutor
 
 try:
     import zopfli.zlib as zopfli_zlib
@@ -325,7 +328,78 @@ def process_entry(task):
     return method, comp, data
 
 
-def write_archive(src, dst):
+def process_entries(tasks, workers):
+    """Run independent entry compressors without ProcessPoolExecutor's Windows queue."""
+    if workers <= 1 or len(tasks) <= 1:
+        results = []
+        start = time.monotonic()
+        for index, task in enumerate(tasks, 1):
+            entry_start = time.monotonic()
+            result = process_entry(task)
+            results.append(result)
+            print("zopfli: [%d/%d] %s %.1fs elapsed %.1fs" % (
+                index, len(tasks), task[0], time.monotonic() - entry_start,
+                time.monotonic() - start), flush=True)
+        return results
+
+    results = [None] * len(tasks)
+    start = time.monotonic()
+    with tempfile.TemporaryDirectory(prefix="biliclassic-zopfli-") as work:
+        active = {}
+        next_index = 0
+        completed = 0
+
+        def launch(index):
+            input_path = os.path.join(work, "%06d.in" % index)
+            output_path = os.path.join(work, "%06d.out" % index)
+            with open(input_path, "wb") as stream:
+                pickle.dump(tasks[index], stream, protocol=4)
+            proc = subprocess.Popen(
+                [sys.executable, os.path.abspath(__file__), "--worker", input_path, output_path],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+            )
+            active[proc] = (index, output_path, time.monotonic())
+
+        while next_index < len(tasks) and len(active) < workers:
+            launch(next_index)
+            next_index += 1
+
+        try:
+            while active:
+                finished = [proc for proc in active if proc.poll() is not None]
+                if not finished:
+                    time.sleep(0.1)
+                    continue
+                for proc in finished:
+                    index, output_path, entry_start = active.pop(proc)
+                    stderr = proc.communicate()[1]
+                    if proc.returncode:
+                        raise RuntimeError("Zopfli worker failed for %s: %s" % (
+                            tasks[index][0], stderr.decode(errors="replace")))
+                    with open(output_path, "rb") as stream:
+                        results[index] = pickle.load(stream)
+                    completed += 1
+                    print("zopfli: [%d/%d] %s %.1fs elapsed %.1fs" % (
+                        completed, len(tasks), tasks[index][0],
+                        time.monotonic() - entry_start, time.monotonic() - start), flush=True)
+                    if next_index < len(tasks):
+                        launch(next_index)
+                        next_index += 1
+        except Exception:
+            for proc in active:
+                if proc.poll() is None:
+                    proc.terminate()
+            for proc in active:
+                try:
+                    proc.wait(timeout=5)
+                except Exception:
+                    pass
+            raise
+    return results
+
+
+def write_archive(src, dst, resource_table_only=False):
     records = []
     with zipfile.ZipFile(src, "r") as zin:
         for info in zin.infolist():
@@ -349,11 +423,22 @@ def write_archive(src, dst):
         workers = 0
     if workers <= 0:
         workers = min(os.cpu_count() or 1, 8)
-    if workers > 1 and len(tasks) > 1:
-        with ProcessPoolExecutor(max_workers=workers) as pool:
-            results = list(pool.map(process_entry, tasks, chunksize=1))
+    if resource_table_only:
+        # A size experiment on an already packed APK: preserve other deflate
+        # streams, including PNG and DEX contents. The output must be re-signed.
+        if not any(task[0] == "resources.arsc" for task in tasks):
+            raise ValueError("APK has no resources.arsc")
+        results = []
+        for name, data, original_comp, method, size in tasks:
+            if original_comp is None or method not in (0, 8):
+                raise ValueError("Cannot preserve ZIP entry: " + name)
+            if name == "resources.arsc":
+                raw = cached_zopfli(data)
+                if len(raw) < size:
+                    method, original_comp = 8, raw
+            results.append((method, original_comp, data))
     else:
-        results = [process_entry(task) for task in tasks]
+        results = process_entries(tasks, workers)
 
     entries = [
         (info, method, comp, data)
@@ -434,13 +519,22 @@ def write_archive(src, dst):
 
 
 def main():
+    if len(sys.argv) == 4 and sys.argv[1] == "--worker":
+        with open(sys.argv[2], "rb") as stream:
+            task = pickle.load(stream)
+        result = process_entry(task)
+        with open(sys.argv[3], "wb") as stream:
+            pickle.dump(result, stream, protocol=4)
+        return
     parser = argparse.ArgumentParser()
     parser.add_argument("--input", required=True)
     parser.add_argument("--output", required=True)
+    parser.add_argument("--compress-resource-table-only", action="store_true",
+                        help="trial: compress resources.arsc, retaining all other entry streams")
     args = parser.parse_args()
     if not os.path.isfile(args.input):
         raise SystemExit("input APK not found: " + args.input)
-    write_archive(args.input, args.output)
+    write_archive(args.input, args.output, args.compress_resource_table_only)
 
 
 if __name__ == "__main__":

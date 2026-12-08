@@ -15,6 +15,7 @@ android {
     }
 
     sourceSets.main {
-        jniLibs.srcDirs = ['src/main/jniLibs']
+        jniLibs.srcDirs = [project.findProperty('benchmarkJniDir') ?:
+                project.findProperty('trialReleaseJniDir') ?: 'src/main/jniLibs']
     }
 }
