@@ -65,6 +65,7 @@ import tv.biliclassic.util.DialogUtil;
 import tv.biliclassic.util.LocalFavoriteStore;
 import tv.biliclassic.util.KeyBindingUtil;
 import tv.biliclassic.util.SharedPreferencesUtil;
+import tv.biliclassic.util.UiSkin;
 
 public class VideoDetailActivity extends BaseActivity {
 
@@ -73,6 +74,7 @@ public class VideoDetailActivity extends BaseActivity {
     private String bvid;
     private VideoDetailFragment videoDetailFragment;
     private boolean fragmentReady = false;
+    private boolean mDestroyed = false;
     private long mResolvedAidFromBvid = 0L;
     private TextView tvAvid;
     private Handler cleanupHandler = new Handler();
@@ -87,6 +89,7 @@ public class VideoDetailActivity extends BaseActivity {
     private boolean mOfflineMode;
     private int mStartPart = 0;
     private boolean mAutoPlay = false;
+    private boolean mBenchmarkPreroll = false;
     private int mNfcResumePosition = 0;
     private BangumiPagerAdapter mBangumiAdapter;
 
@@ -134,6 +137,7 @@ public class VideoDetailActivity extends BaseActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        mDestroyed = false;
         setContentView(R.layout.activity_video_detail);
         initRoundTitleBar();
 
@@ -159,6 +163,7 @@ public class VideoDetailActivity extends BaseActivity {
         fromBangumi = getIntent().getBooleanExtra("from_bangumi", false);
         mStartPart = getIntent().getIntExtra("p", 0);
         mAutoPlay = getIntent().getBooleanExtra("autoplay", false);
+        mBenchmarkPreroll = getIntent().getBooleanExtra("bili_bench_preroll", false);
         mNfcResumePosition = getIntent().getIntExtra("resume_position", 0);
 
         PagerTabStrip tabStrip = (PagerTabStrip) findViewById(R.id.pager_tab_strip);
@@ -421,6 +426,11 @@ public class VideoDetailActivity extends BaseActivity {
         }
 
         viewPager = (ViewPager) findViewById(R.id.viewpager);
+        // 幂等：番剧布局已在位时复用（onCreate 占位 → fetchBangumiInfoFromAid
+        // 补载），避免二次 setAdapter 销毁重建 Fragment 导致闪烁
+        if (viewPager.getAdapter() instanceof BangumiPagerAdapter) {
+            return;
+        }
         mBangumiAdapter = new BangumiPagerAdapter(getSupportFragmentManager());
         safeSetAdapter(mBangumiAdapter);
         viewPager.setOffscreenPageLimit(1);
@@ -476,6 +486,12 @@ public class VideoDetailActivity extends BaseActivity {
     private void initNormalVideo() {
         if (isDead()) return;
         viewPager = (ViewPager) findViewById(R.id.viewpager);
+        // 幂等：普通布局已在位时直接复用，不重建 adapter。
+        // onCreate 先建普通布局再 checkAndSetup，若结果仍是普通视频，
+        // 第二次调用若再 setAdapter 会销毁全部 Fragment 重建（闪烁根因）
+        if (viewPager.getAdapter() instanceof VideoDetailPagerAdapter) {
+            return;
+        }
         safeSetAdapter(new VideoDetailPagerAdapter(getSupportFragmentManager()));
         viewPager.setOffscreenPageLimit(mOfflineMode ? 1 : 1);
 
@@ -501,7 +517,7 @@ public class VideoDetailActivity extends BaseActivity {
      */
     /** 页面是否已结束/销毁（异步回调里避免在已结束的页面上建 fragment/adapter 而崩溃） */
     private boolean isDead() {
-        if (isFinishing()) return true;
+        if (mDestroyed || isFinishing()) return true;
         // isDestroyed() 是 API 17+，直接引用会让 Android 1.5 的校验器拒载整类（VerifyError），
         // 必须走反射：低版本抛 NoSuchMethodException 时按"未销毁"处理
         try {
@@ -778,18 +794,9 @@ public class VideoDetailActivity extends BaseActivity {
     }
 
     // 焦点移动 / 确认时的短震动反馈，让按键手机有"到选中"手感。
-    // 注意：Vibrator.vibrate(long) 是 API 1+，不调用 hasVibrator()（API 11+），
-    // 用 catch(Throwable) （无震动马达/老系统 NoSuchMethodError 都静默忽略）。
+    // 统一走 HapticFeedback（受"触感反馈"开关控制）。
     private void vibrateFeedback() {
-        try {
-            android.os.Vibrator vibrator =
-                    (android.os.Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
-            if (vibrator != null) {
-                vibrator.vibrate(30);
-            }
-        } catch (Throwable t) {
-            // 无震动能力时静默忽略
-        }
+        tv.biliclassic.util.HapticFeedback.vibrateLight(this);
     }
 
     /**
@@ -1574,15 +1581,8 @@ public class VideoDetailActivity extends BaseActivity {
         }
         isCleaned = false;
         cleanupHandler.removeCallbacksAndMessages(null);
-        cleanupHandler.postDelayed(new Runnable() {
-            @Override
-            public void run() {
-                if (!isFinishing() && viewPager != null && !isCleaned) {
-                    viewPager.setAdapter(null);
-                    isCleaned = true;
-                }
-            }
-        }, 300);
+        // ?? onPause ????? adapter??????? Activity ??????
+        // ???????? Activity ????? ViewPager ??????????
     }
 
     @Override
@@ -1591,12 +1591,12 @@ public class VideoDetailActivity extends BaseActivity {
         mIsPausingForTransient = false;
         cleanupHandler.removeCallbacksAndMessages(null);
         isCleaned = false;
-        if (viewPager != null && viewPager.getAdapter() == null && !isFinishing()) {
+        if (viewPager != null && viewPager.getAdapter() == null && !isFinishing() && !mDestroyed) {
             final int restorePos = currentPagePosition;
             viewPager.post(new Runnable() {
                 @Override
                 public void run() {
-                    if (viewPager == null || isFinishing() || viewPager.getAdapter() != null) return;
+                    if (mDestroyed || viewPager == null || isFinishing() || viewPager.getAdapter() != null) return;
                     if (isBangumi) {
                         safeSetAdapter(new BangumiPagerAdapter(getSupportFragmentManager()));
                     } else {
@@ -1619,6 +1619,7 @@ public class VideoDetailActivity extends BaseActivity {
 
     @Override
     protected void onDestroy() {
+        mDestroyed = true;
         super.onDestroy();
         if (tv.biliclassic.util.SdkHelper.getSdkInt() >= 9) {
             tv.biliclassic.nfc.NfcSyncHelper.detach(this);
@@ -2333,6 +2334,7 @@ public class VideoDetailActivity extends BaseActivity {
                                         if (favStates[position]) {
                                             tv.setTextColor(0xFFD86DA5);
                                         } else {
+                                            // 夜间模式弹窗为深色背景，写死黑色会黑底黑字
                                             tv.setTextColor(0xFF000000);
                                         }
                                     }
@@ -2881,6 +2883,7 @@ public class VideoDetailActivity extends BaseActivity {
                 }
                 args.putInt("start_part", mStartPart);
                 args.putBoolean("autoplay", mAutoPlay);
+                args.putBoolean("bili_bench_preroll", mBenchmarkPreroll);
                 if (mNfcResumePosition > 0) {
                     args.putInt("resume_position", mNfcResumePosition);
                 }
@@ -2936,6 +2939,7 @@ public class VideoDetailActivity extends BaseActivity {
                 }
                 fragmentArgs.putInt("start_part", mStartPart);
                 fragmentArgs.putBoolean("autoplay", mAutoPlay);
+                fragmentArgs.putBoolean("bili_bench_preroll", mBenchmarkPreroll);
                 if (mNfcResumePosition > 0) {
                     fragmentArgs.putInt("resume_position", mNfcResumePosition);
                 }
