@@ -4,9 +4,7 @@ import android.content.Context;
 import android.content.pm.PackageInfo;
 import android.util.Log;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -97,7 +95,6 @@ public final class IjkRuntimeLoader {
             throws IOException {
         ZipEntry entry = apk.getEntry(name);
         if (entry == null) throw new IOException("APK entry missing: " + name);
-        if (out.isFile() && out.length() == entry.getSize()) return;
         copy(apk.getInputStream(entry), out);
     }
 
@@ -115,7 +112,6 @@ public final class IjkRuntimeLoader {
                 }
             }
             if (found == null) throw new IOException("pack entry missing: " + suffix);
-            if (out.isFile() && out.length() == found.getSize()) return;
             copy(apk.getInputStream(found), out);
         } finally {
             apk.close();

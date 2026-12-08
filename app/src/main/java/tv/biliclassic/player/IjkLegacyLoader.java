@@ -38,7 +38,7 @@ public class IjkLegacyLoader {
 
         if (tv.danmaku.ijk.media.player.loader.IjkRuntimeLoader.load(
                 ctx,
-                tv.biliclassic.util.DeviceUtils.needsNoVfpIjk(),
+                false,
                 PACKAGE_NAME, LIB_NAME)) {
             sCupcakeLoaded = true;
             return true;
@@ -106,7 +106,7 @@ public class IjkLegacyLoader {
 
     /**
      * 从「自身 APK」提取指定 native 库并用绝对路径加载。
-     * 绝对路径 System.load 可用），这里绕过它的目录搜索。
+     * 绝对路径 System.load 可用，这里绕过它的目录搜索。
      */
     public static boolean loadAppLib(Context ctx, String libFileName) {
         try {

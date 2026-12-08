@@ -107,6 +107,7 @@ public final class IjkMediaPlayer extends AbstractMediaPlayer {
     public static final int PROP_FLOAT_VIDEO_DECODE_FRAMES_PER_SECOND       = 10001;
     public static final int PROP_FLOAT_VIDEO_OUTPUT_FRAMES_PER_SECOND       = 10002;
     public static final int FFP_PROP_FLOAT_PLAYBACK_RATE                    = 10003;
+    public static final int FFP_PROP_FLOAT_AVDIFF                           = 10005;
     public static final int FFP_PROP_FLOAT_DROP_FRAME_RATE                  = 10007;
 
     public static final int FFP_PROP_INT64_SELECTED_VIDEO_STREAM            = 20001;
@@ -259,6 +260,26 @@ public final class IjkMediaPlayer extends AbstractMediaPlayer {
      * display surface.
      */
     private native void _setVideoSurface(Surface surface);
+
+    public interface SharedDanmaku {
+        /** Runs on the video thread with its GLES2 context current. Never wait for frame preparation. */
+        boolean drawFrame(long positionMs, int width, int height, int contextGeneration);
+    }
+
+    private native boolean nativeSharedDanmaku(SharedDanmaku callback);
+    private native void nativeSharedVideoRect(float x, float y, float width, float height);
+
+    public boolean setSharedDanmaku(SharedDanmaku callback) {
+        try {
+            return nativeSharedDanmaku(callback);
+        } catch (UnsatisfiedLinkError ignored) {
+            return false;
+        }
+    }
+
+    public void setSharedVideoRect(float x, float y, float width, float height) {
+        nativeSharedVideoRect(x, y, width, height);
+    }
 
     /**
      * Sets the {@link SurfaceHolder} to use for displaying the video portion of
@@ -744,6 +765,10 @@ public final class IjkMediaPlayer extends AbstractMediaPlayer {
 
     public float getVideoDecodeFramesPerSecond() {
         return _getPropertyFloat(PROP_FLOAT_VIDEO_DECODE_FRAMES_PER_SECOND, 0.0f);
+    }
+
+    public float getVideoAudioClockDifferenceSeconds() {
+        return _getPropertyFloat(FFP_PROP_FLOAT_AVDIFF, Float.NaN);
     }
 
     public long getVideoCachedDuration() {
