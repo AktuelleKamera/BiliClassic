@@ -399,6 +399,51 @@ public class NetWorkUtil {
         }
     }
 
+    /**
+     * 带响应码的 GET（MirrorFetcher 条件请求用）。
+     * 与 get() 的区别：304 等非 200 不抛异常，而是通过 codeHolder 返回：
+     *  - codeHolder[0]=304 时返回值无意义（应为 null 或缓存值），调用方看码行事；
+     *  - 200 时返回响应体；
+     *  - 其他 4xx/5xx 返回 null 且码透传。
+     * 不做自动重试（调用方是逐源回退，重试反而放大流量）。
+     */
+    public static String getWithStatus(String url, ArrayList headers, int[] codeHolder,
+                                       String[] etagHolder) throws IOException {
+        HttpURLConnection conn = null;
+        try {
+            conn = createConnection(url, "GET", headers);
+            conn.setConnectTimeout(8000);
+            conn.setReadTimeout(10000);
+            // API<9 keep-alive 连接池 chunked 解析 bug（见 doGetOnce 内注释）：
+            // 老平台强制 Connection: close，避免 chunk 长度行与正文粘连。
+            if (SdkHelper.getSdkInt() < 9) {
+                conn.setRequestProperty("Connection", "close");
+            }
+            conn.connect();
+            int code = conn.getResponseCode();
+            codeHolder[0] = code;
+            if (isRedirectCode(code)) {
+                String location = conn.getHeaderField("Location");
+                if (location != null && location.length() > 0) {
+                    // 跟随一次重定向（镜像源常 301 到规范域名）
+                    return getWithStatus(location, headers, codeHolder, etagHolder);
+                }
+                return null;
+            }
+            if (code != 200) {
+                return null; // 304/404/5xx：码已透传，调用方决定
+            }
+            if (etagHolder != null && etagHolder.length > 0) {
+                etagHolder[0] = conn.getHeaderField("ETag");
+            }
+            return readResponse(conn, code);
+        } finally {
+            if (conn != null) {
+                conn.disconnect();
+            }
+        }
+    }
+
     public static JSONObject getJson(String url, ArrayList headers) throws IOException, JSONException {
         // API < 10 无 JSONTokener(Reader) 构造器，因此低版本直接走单次 get()
         if (SdkHelper.getSdkInt() < 10) {
@@ -502,6 +547,13 @@ public class NetWorkUtil {
         try {
             long t0 = System.currentTimeMillis();
             conn = createConnection(url, "GET", headers);
+            // API<9 的 HttpURLConnection keep-alive 连接池有 chunked 解析 bug：
+            // chunk 长度行和正文会粘连（如 "931{" 被当作一个 token 去 parseInt，
+            // 抛 NumberFormatException），Cloudflare chunked 响应必现。
+            // 与 downloadToFileInternal 同理，老平台强制 Connection: close。
+            if (SdkHelper.getSdkInt() < 9) {
+                conn.setRequestProperty("Connection", "close");
+            }
             conn.connect();
 
             int responseCode = conn.getResponseCode();

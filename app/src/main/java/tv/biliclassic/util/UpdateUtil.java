@@ -48,19 +48,14 @@ public class UpdateUtil {
 
         new Thread(new Runnable() {
             public void run() {
-                boolean success = false;
-                String versionJson = null;
-
-                try {
-                    versionJson = fetchVersionJson("http://www.biliclassic.cn/api/version.json");
-                    if (versionJson != null) success = true;
-                } catch (Exception e) {}
-
-                if (!success) {
-                    try {
-                        versionJson = fetchVersionJson("http://7891vip.top/biliclassic/update.php");
-                        if (versionJson != null) success = true;
-                    } catch (Exception e) {}
+                // 多源镜像抓取：biliclassic.cn → 7891vip.top → 下发镜像，
+                // ETag 条件请求 + 7 天缓存。手检/定时检查共用此路径；
+                // UpdateCheckService 每 24h 醒来时若缓存仍新鲜则零流量返回。
+                String versionJson = tv.biliclassic.util.MirrorFetcher.fetchJson(
+                        context.getApplicationContext(), "api/version.json", 0, false);
+                boolean success = versionJson != null && versionJson.length() > 0;
+                if (success) {
+                    sCachedVersionJson = versionJson;
                 }
 
                 final String finalJson = versionJson;
@@ -94,6 +89,13 @@ public class UpdateUtil {
             sCachedVersionJson = json;
         }
         return json;
+    }
+
+    /** 外部（如 MainActivity 自动检查走 MirrorFetcher）拿到版本 JSON 后写入进程内缓存 */
+    public static void cacheVersionJson(String json) {
+        if (json != null && json.length() > 0) {
+            sCachedVersionJson = json;
+        }
     }
 
     /** 取本次进程内上次成功拉到的 version.json，没有则返回 null */
