@@ -113,7 +113,9 @@ public class UpdateUtil {
             JSONObject root = new JSONObject(json);
             JSONObject versions = root.optJSONObject("versions");
             if (versions == null) {
-                return null;
+                // Flat legacy format (backup source): fall back to top-level changelog
+                JSONArray flat = root.optJSONArray("changelog");
+                return flat != null && flat.length() > 0 ? flat : null;
             }
             JSONObject branch = versions.optJSONObject(getCurrentMajor());
             JSONArray arr = branch != null ? branch.optJSONArray("changelog") : null;

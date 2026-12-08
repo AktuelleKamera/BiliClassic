@@ -1779,6 +1779,12 @@ public class MetroSetupActivity extends BaseActivity {
                     if (changelog != null && changelog.length() > 0) {
                         return changelog;
                     }
+                } else {
+                    // Flat legacy format: fall back to top-level changelog
+                    JSONArray flat = json.optJSONArray("changelog");
+                    if (flat != null && flat.length() > 0) {
+                        return flat;
+                    }
                 }
             }
         } catch (Throwable t) {

@@ -158,6 +158,10 @@ public final class MirrorFetcher {
         final Context app = ctx.getApplicationContext();
         if (app == null) return null;
         long ttl = ttlMs > 0 ? ttlMs : DEFAULT_TTL_MS;
+        // api/version.json needs the full contract containing "versions";
+        // the flat legacy format (backup source update.php) breaks changelog
+        // and branch checks, so it is only a last resort and never cached.
+        boolean needRich = "api/version.json".equals(path);
 
         SharedPreferences sp = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         String cacheKey = cacheKeyOf(path);
@@ -166,7 +170,8 @@ public final class MirrorFetcher {
         long last = sp.getLong(KEY_LAST_FETCH + cacheKey, 0L);
         String cached = sp.getString(cacheKey, null);
         if (!force && cached != null && last > 0
-                && System.currentTimeMillis() - last < ttl) {
+                && System.currentTimeMillis() - last < ttl
+                && (!needRich || hasVersions(cached))) {
             return cached;
         }
 
@@ -193,6 +198,7 @@ public final class MirrorFetcher {
 
         // 3) 逐源尝试：条件请求（带 If-None-Match）
         String etag = sp.getString(KEY_ETAG + cacheKey, null);
+        String flatFallback = null;
         for (int i = 0; i < ordered.size(); i++) {
             String host = (String) ordered.get(i);
             String url = mirrorUrl(host, path);
@@ -213,17 +219,27 @@ public final class MirrorFetcher {
                     continue; // 网络异常：试下一个源
                 }
                 if (code[0] == 304) {
-                    // Not Modified：TTL 续期，零正文流量
-                    sp.edit()
-                            .putLong(KEY_LAST_FETCH + cacheKey, System.currentTimeMillis())
-                            .commit();
-                    return cached;
+                    // Not Modified: renew TTL with zero body traffic, but only
+                    // if the cached copy still matches this path's contract.
+                    if (cached != null && (!needRich || hasVersions(cached))) {
+                        sp.edit()
+                                .putLong(KEY_LAST_FETCH + cacheKey, System.currentTimeMillis())
+                                .commit();
+                        return cached;
+                    }
+                    continue;
                 }
                 if (body == null || body.length() == 0) {
                     continue;
                 }
                 String content = stripEnvelope(body, app);
                 if (content == null || content.length() == 0) {
+                    continue;
+                }
+                if (needRich && !hasVersions(content)) {
+                    // Flat legacy format: keep as last resort, try the real
+                    // primary source first and never cache it as primary.
+                    if (flatFallback == null) flatFallback = content;
                     continue;
                 }
                 // 成功：写缓存 + etag + 偏好源
@@ -242,6 +258,9 @@ public final class MirrorFetcher {
         }
 
         // 4) 全部源失败：有过期缓存就用它（有比无好）
+        if (flatFallback != null) {
+            return flatFallback;
+        }
         return cached;
     }
 
@@ -293,6 +312,16 @@ public final class MirrorFetcher {
     }
 
     // ---------- 信封处理 ----------
+
+    /** 是否为含 versions 分支的完整 version.json 契约 */
+    private static boolean hasVersions(String json) {
+        if (json == null || json.length() == 0) return false;
+        try {
+            return new JSONObject(json).optJSONObject("versions") != null;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
 
     /**
      * 剥信封：{"v":1,"mirrors":[...],"data":...} 时返回 data 文本并保存 mirrors 下发；
