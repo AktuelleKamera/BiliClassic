@@ -19,6 +19,7 @@ import android.widget.Toast;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.lang.reflect.Method;
 
 import tv.biliclassic.api.RecommendApi;
 import tv.biliclassic.model.VideoCard;
@@ -44,6 +45,16 @@ public class RecommendFragment extends Fragment {
     private boolean isLoading = false;
     private boolean isEnd = false;
     private int savedGridPos = -1;
+    private boolean mWatchLayout;
+    private boolean mWatchSnapPosted;
+
+    private static Method sSetRotationX;
+    private static Method sSetScaleX;
+    private static Method sSetScaleY;
+    private static Method sSetTranslationY;
+    private static Method sSetCameraDistance;
+    private static Method sSetAlpha;
+    private static Method sSetElevation;
 
     // 方向键选中的视频卡索引
     private int selectedPosition = 0;
@@ -120,6 +131,7 @@ public class RecommendFragment extends Fragment {
         adapter = new RecommendGridAdapter(getActivity(), videoList);
         adapter.setNumColumns(numColumns);
         gridView.setAdapter(adapter);
+        applyWatchLayout();
 
         gridView.setFocusable(true);
         gridView.setFocusableInTouchMode(true);
@@ -129,12 +141,18 @@ public class RecommendFragment extends Fragment {
             @Override
             public void onScroll(AbsListView view, int firstVisibleItem,
                                  int visibleItemCount, int totalItemCount) {
+                if (mWatchLayout) {
+                    applyWatchCorridor();
+                }
             }
 
             @Override
             public void onScrollStateChanged(AbsListView view, int scrollState) {
                 if (scrollState == AbsListView.OnScrollListener.SCROLL_STATE_IDLE) {
                     adapter.setScrolling(false);
+                    if (mWatchLayout) {
+                        snapWatchCardToCenter();
+                    }
                     checkScrollToBottom();
                     // 滚动结束：保持高亮隐藏，等待再次按键恢复
                 } else {
@@ -171,7 +189,10 @@ public class RecommendFragment extends Fragment {
     public void onResume() {
         super.onResume();
         if (adapter != null && getActivity() != null) {
-            int columns = RecommendGridAdapter.resolveColumns(getActivity());
+            boolean watchMode = tv.biliclassic.util.DeviceUtil.isWatchLayout(getActivity(), getView());
+            mWatchLayout = watchMode;
+            int columns = watchMode ? 1 : RecommendGridAdapter.resolveColumns(getActivity());
+            adapter.setWatchMode(watchMode);
             if (columns != adapter.getNumColumns()) {
                 if (gridView != null) gridView.setAdapter(null);
                 adapter.setNumColumns(columns);
@@ -180,6 +201,13 @@ public class RecommendFragment extends Fragment {
                     gridView.setAdapter(adapter);
                     gridView.setSelection(0);
                 }
+            }
+            if (watchMode) {
+                applyWatchListGeometry(true);
+                applyWatchCorridor();
+            } else {
+                applyWatchListGeometry(false);
+                resetWatchCorridor();
             }
         }
         // 切回该界面时，让方向键选中态与焦点恢复（仅遥控器用户，触屏用户不显示光标）
@@ -203,11 +231,141 @@ public class RecommendFragment extends Fragment {
         }
     }
 
+    private void applyWatchLayout() {
+        if (gridView == null || adapter == null || getActivity() == null) return;
+        gridView.post(new Runnable() {
+            @Override
+            public void run() {
+                if (gridView == null || adapter == null || getActivity() == null) return;
+                boolean watchMode = tv.biliclassic.util.DeviceUtil.isWatchLayout(getActivity(), getView());
+                mWatchLayout = watchMode;
+                adapter.setWatchMode(watchMode);
+                int columns = watchMode ? 1 : RecommendGridAdapter.resolveColumns(getActivity());
+                if (columns != adapter.getNumColumns()) {
+                    adapter.setNumColumns(columns);
+                    gridView.setSelection(0);
+                }
+                applyWatchListGeometry(watchMode);
+                if (watchMode) {
+                    applyWatchCorridor();
+                } else {
+                    resetWatchCorridor();
+                }
+            }
+        });
+    }
+
+    private void applyWatchListGeometry(boolean watchMode) {
+        if (gridView == null) return;
+        int horizontal = DeviceUtil.dpToPx(watchMode ? 8 : 4);
+        int vertical = DeviceUtil.dpToPx(watchMode ? 8 : 4);
+        gridView.setPadding(horizontal, vertical, horizontal, vertical);
+        gridView.setClipChildren(!watchMode);
+        gridView.setClipToPadding(false);
+    }
+
+    private void applyWatchCorridor() {
+        if (gridView == null || gridView.getHeight() <= 0) return;
+        int centerY = gridView.getHeight() / 2;
+        float radius = Math.max(DeviceUtil.dpToPx(1), gridView.getHeight() * 0.43f);
+        for (int i = 0; i < gridView.getChildCount(); i++) {
+            View child = gridView.getChildAt(i);
+            if (child == null || child.findViewById(R.id.watch_recommend_card) == null) continue;
+            float itemCenter = child.getTop() + child.getHeight() / 2f;
+            float distance = itemCenter - centerY;
+            float normalized = Math.min(1f, Math.abs(distance) / Math.max(1f, child.getHeight() * 2.4f));
+            float scale = 1f - 0.31f * normalized;
+            float rotation = Math.min(68f, Math.abs(distance) / Math.max(1f, child.getHeight() * 1.55f) * 68f);
+            if (distance < 0) rotation = -rotation;
+            float compressedCenter = (float) (Math.signum(distance) * radius
+                    * Math.tanh(Math.abs(distance) / radius));
+            float translation = compressedCenter - distance;
+            setWatchTransform(child, rotation, scale, translation, 1f - normalized * 0.16f,
+                    Math.max(8000f, gridView.getHeight() * 12f),
+                    DeviceUtil.dpToPx(8) * (1f - normalized));
+        }
+    }
+
+    private void resetWatchCorridor() {
+        if (gridView == null) return;
+        for (int i = 0; i < gridView.getChildCount(); i++) {
+            View child = gridView.getChildAt(i);
+            if (child != null) setWatchTransform(child, 0f, 1f, 0f, 1f, 8000f, 0f);
+        }
+    }
+
+    private void snapWatchCardToCenter() {
+        if (gridView == null || mWatchSnapPosted || gridView.getChildCount() == 0) return;
+        final int centerY = gridView.getHeight() / 2;
+        int bestPosition = -1;
+        int bestOffset = 0;
+        int bestDistance = Integer.MAX_VALUE;
+        for (int i = 0; i < gridView.getChildCount(); i++) {
+            View child = gridView.getChildAt(i);
+            if (child == null || child.findViewById(R.id.watch_recommend_card) == null) continue;
+            int offset = child.getTop() + child.getHeight() / 2 - centerY;
+            if (Math.abs(offset) < bestDistance) {
+                bestDistance = Math.abs(offset);
+                bestPosition = gridView.getFirstVisiblePosition() + i;
+                bestOffset = offset;
+            }
+        }
+        if (bestPosition < 0 || bestDistance <= DeviceUtil.dpToPx(5)) return;
+        final int position = bestPosition;
+        final int offset = bestOffset;
+        mWatchSnapPosted = true;
+        if (tv.biliclassic.util.SdkHelper.getSdkInt() >= 8) {
+            gridView.smoothScrollBy(offset, 180);
+            gridView.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    mWatchSnapPosted = false;
+                    if (mWatchLayout && gridView != null) applyWatchCorridor();
+                }
+            }, 220L);
+        } else {
+            gridView.setSelectionFromTop(position, centerY - gridView.getChildAt(
+                    position - gridView.getFirstVisiblePosition()).getHeight() / 2);
+            mWatchSnapPosted = false;
+        }
+    }
+
+    private static void setWatchTransform(View view, float rotation, float scale,
+                                         float translationY, float alpha, float cameraDistance,
+                                         float elevation) {
+        try {
+            if (sSetRotationX == null) sSetRotationX = View.class.getMethod("setRotationX", Float.TYPE);
+            if (sSetScaleX == null) sSetScaleX = View.class.getMethod("setScaleX", Float.TYPE);
+            if (sSetScaleY == null) sSetScaleY = View.class.getMethod("setScaleY", Float.TYPE);
+            if (sSetTranslationY == null) sSetTranslationY = View.class.getMethod("setTranslationY", Float.TYPE);
+            if (sSetAlpha == null) sSetAlpha = View.class.getMethod("setAlpha", Float.TYPE);
+            sSetRotationX.invoke(view, Float.valueOf(rotation));
+            sSetScaleX.invoke(view, Float.valueOf(scale));
+            sSetScaleY.invoke(view, Float.valueOf(scale));
+            sSetTranslationY.invoke(view, Float.valueOf(translationY));
+            sSetAlpha.invoke(view, Float.valueOf(alpha));
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (sSetCameraDistance == null) sSetCameraDistance = View.class.getMethod("setCameraDistance", Float.TYPE);
+            sSetCameraDistance.invoke(view, Float.valueOf(cameraDistance));
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (sSetElevation == null) sSetElevation = View.class.getMethod("setElevation", Float.TYPE);
+            sSetElevation.invoke(view, Float.valueOf(elevation));
+        } catch (Throwable ignored) {
+        }
+    }
+
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         if (getActivity() == null) return;
-        int numColumns = RecommendGridAdapter.resolveColumns(getActivity());
+        boolean watchMode = tv.biliclassic.util.DeviceUtil.isWatchLayout(getActivity(), getView());
+        mWatchLayout = watchMode;
+        int numColumns = watchMode ? 1 : RecommendGridAdapter.resolveColumns(getActivity());
+        adapter.setWatchMode(watchMode);
         if (gridView != null) gridView.setAdapter(null);
         adapter.setNumColumns(numColumns);
         int remainder = videoList.size() % numColumns;
@@ -216,6 +374,8 @@ public class RecommendFragment extends Fragment {
         }
         adapter.notifyDataSetChanged();
         if (gridView != null) gridView.setAdapter(adapter);
+        applyWatchListGeometry(watchMode);
+        if (watchMode) applyWatchCorridor();
         gridView.post(new Runnable() {
             @Override
             public void run() {
@@ -377,6 +537,7 @@ public class RecommendFragment extends Fragment {
                                     @Override
                                     public void run() {
                                         gridView.setSelection(restorePos);
+                                        centerWatchPosition(restorePos);
                                     }
                                 });
                             } else {
@@ -384,6 +545,7 @@ public class RecommendFragment extends Fragment {
                                     @Override
                                     public void run() {
                                         gridView.setSelection(0);
+                                        centerWatchPosition(0);
                                         // 仅遥控器用户抢占焦点（触屏用户 requestFocus 会显示原生选中框）
                                         if (mKeyNavActive) {
                                             gridView.requestFocus();
@@ -435,6 +597,28 @@ public class RecommendFragment extends Fragment {
                 }
             }
         }).start();
+    }
+
+    private void centerWatchPosition(final int position) {
+        if (!mWatchLayout || gridView == null) return;
+        gridView.post(new Runnable() {
+            @Override
+            public void run() {
+                if (!mWatchLayout || gridView == null) return;
+                int childIndex = position - gridView.getFirstVisiblePosition();
+                if (childIndex < 0 || childIndex >= gridView.getChildCount()) return;
+                View child = gridView.getChildAt(childIndex);
+                if (child == null || child.findViewById(R.id.watch_recommend_card) == null) return;
+                int top = gridView.getHeight() / 2 - child.getHeight() / 2;
+                gridView.setSelectionFromTop(position, top);
+                gridView.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        applyWatchCorridor();
+                    }
+                });
+            }
+        });
     }
 
     public void loadMoreRecommend() {

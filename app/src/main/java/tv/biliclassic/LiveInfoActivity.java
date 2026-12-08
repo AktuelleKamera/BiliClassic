@@ -283,11 +283,12 @@ public class LiveInfoActivity extends BaseActivity {
     }
 
     /**
-     * 从响应里恢复当前清晰度与（偏好）流下标：优先 FLV。
+     * 从响应里恢复当前清晰度与（偏好）流下标：系统解码器取 HLS-TS，
+     * 其余（IJK）取兼容性最好的流。
      */
     private void recoverQualityAndStream() {
         if (playInfo == null) return;
-        int[] pref = LiveApi.pickPreferredStream(playInfo);
+        int[] pref = pickStream();
         if (pref == null) {
             idx = null;
             return;
@@ -300,6 +301,23 @@ public class LiveInfoActivity extends BaseActivity {
         }
         // 在 g_qn_desc / QualityMap 定位到当前 qn 的位置
         selectedQualityPos = findQualityPos(selectedQualityQn);
+    }
+
+    /**
+     * 按解码器选流：系统解码器优先 http_hls + ts + avc（分片为 TS，可原样
+     * 串联成无界流直供 MPEG2TSExtractor）；IJK 取 http_hls + avc 任意格式。
+     */
+    private int[] pickStream() {
+        if (SettingsActivity.getDecoderType() == LiveApi.DECODER_SYSTEM
+                && SdkHelper.getSdkInt() >= 9) {
+            return LiveApi.pickStreamForSystemDecoder(playInfo);
+        }
+        return LiveApi.pickPreferredStream(playInfo);
+    }
+
+    /** 当前选中流是否为 HLS-TS（决定播放器是否走 LiveTsProxy）。 */
+    private boolean isHlsTsStream() {
+        return idx != null && "ts".equals(LiveApi.formatName(playInfo, idx));
     }
 
     private LivePlayInfo.Codec getCurrentCodec() {
@@ -450,7 +468,7 @@ public class LiveInfoActivity extends BaseActivity {
                         selectedQualityPos = pos;
                         selectedQualityQn = qn;
                         selectedRoute = 0;
-                        int[] pref = LiveApi.pickPreferredStream(playInfo);
+                        int[] pref = pickStream();
                         idx = (pref == null) ? null : pref;
                         updateButtons();
                         Toast.makeText(LiveInfoActivity.this,
@@ -515,6 +533,10 @@ public class LiveInfoActivity extends BaseActivity {
         intent.putExtra("live_room_id", liveRoomId);
         intent.putExtra("online_mode", true);
         intent.putExtra("live", true);
+        // 系统解码器 + HLS-TS 分片：交给 LiveTsProxy 串联成无界 TS 流
+        if (isHlsTsStream()) {
+            intent.putExtra("live_hls_ts", true);
+        }
         if (cover != null && cover.length() > 0) {
             intent.putExtra("cover_url", cover);
         }

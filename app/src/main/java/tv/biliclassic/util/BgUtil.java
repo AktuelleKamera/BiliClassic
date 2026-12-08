@@ -101,8 +101,9 @@ public final class BgUtil {
         }).start();
     }
 
-    private static Bitmap decode(String path, int sw, int sh) {
+    public static Bitmap decode(String path, int sw, int sh) {
         try {
+            if (!CompleteImageFile.check(new java.io.File(path))) return null;
             BitmapFactory.Options o = new BitmapFactory.Options();
             o.inJustDecodeBounds = true;
             BitmapFactory.decodeFile(path, o);

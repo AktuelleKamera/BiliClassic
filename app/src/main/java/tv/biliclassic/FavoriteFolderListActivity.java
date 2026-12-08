@@ -365,7 +365,12 @@ public class FavoriteFolderListActivity extends BaseActivity {
         if (card == null) return;
         Intent intent = new Intent(this, VideoDetailActivity.class);
         if ("media_bangumi".equals(card.type)) {
-            intent.putExtra("bangumi_media_id", card.aid);
+            if (card.seasonId <= 0) {
+                Toast.makeText(this, getString(R.string.invalid_video_args), Toast.LENGTH_SHORT).show();
+                return;
+            }
+            intent.putExtra("bangumi_season_id", card.seasonId);
+            intent.putExtra("bangumi_title", card.title);
         } else if (card.aid != 0) {
             intent.putExtra("aid", card.aid);
         } else if (card.bvid != null && card.bvid.length() > 0) {

@@ -482,7 +482,7 @@
                 android:id="@+id/btn_theme_metro"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Metro"
+                android:text="PMC"
                 android:textColor="#FFFFFF"
                 android:textSize="@dimen/setup_button_text_size"
                 android:background="@drawable/setup_ask_yes_bg"

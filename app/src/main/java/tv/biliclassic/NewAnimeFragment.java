@@ -32,7 +32,6 @@ import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
@@ -497,10 +496,7 @@ public class NewAnimeFragment extends Fragment {
                 coverDir.mkdirs();
             }
             File coverFile = new File(coverDir, fileName);
-            FileOutputStream fos = new FileOutputStream(coverFile);
-            bitmap.compress(Bitmap.CompressFormat.JPEG, 70, fos);
-            fos.flush();
-            fos.close();
+            ImageLoader.saveJpeg(bitmap, coverFile, 70);
         } catch (Exception e) {
             e.printStackTrace();
         }
@@ -514,9 +510,9 @@ public class NewAnimeFragment extends Fragment {
             for (byte b : digest) {
                 sb.append(String.format("%02x", b & 0xff));
             }
-            return sb.toString() + ".jpg";
+            return "verified_" + sb.toString() + ".jpg";
         } catch (Exception e) {
-            return String.valueOf(url.hashCode()) + ".jpg";
+            return "verified_" + url.hashCode() + ".jpg";
         }
     }
 

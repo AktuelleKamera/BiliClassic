@@ -1763,19 +1763,13 @@ public class MetroSetupActivity extends BaseActivity {
             if (cached != null) {
                 return cached;
             }
-            String[] urls = {
-                    "http://www.biliclassic.cn/api/version.json",
-                    "http://7891vip.top/biliclassic/update.php"
-            };
-            for (String urlStr : urls) {
-                try {
-                    ArrayList headers = new ArrayList();
-                    headers.add("User-Agent");
-                    headers.add("BiliClassic");
-                    // 非 200/非 JSON 会抛异常，转下一个源
-                    JSONObject json = NetWorkUtil.getJson(urlStr, headers);
-                    JSONObject versions = json.optJSONObject("versions");
-                    if (versions == null) continue;
+            // 多源镜像抓取（带 7 天磁盘缓存）：主源挂了自动切镜像
+            String jsonStr = tv.biliclassic.util.MirrorFetcher.fetchJson(
+                    this, "api/version.json", 0, false);
+            if (jsonStr != null && jsonStr.length() > 0) {
+                JSONObject json = new JSONObject(jsonStr);
+                JSONObject versions = json.optJSONObject("versions");
+                if (versions != null) {
                     JSONObject branch = versions.optJSONObject(UpdateUtil.getCurrentMajor());
                     JSONArray changelog = branch != null ? branch.optJSONArray("changelog") : null;
                     if (changelog == null || changelog.length() == 0) {
@@ -1785,8 +1779,6 @@ public class MetroSetupActivity extends BaseActivity {
                     if (changelog != null && changelog.length() > 0) {
                         return changelog;
                     }
-                } catch (Throwable e) {
-                    e.printStackTrace();
                 }
             }
         } catch (Throwable t) {

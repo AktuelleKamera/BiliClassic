@@ -440,18 +440,12 @@ public class MainActivity extends BaseActivity {
         new Thread(new Runnable() {
             @Override
             public void run() {
-                String versionJson = null;
-
-                try {
-                    versionJson = UpdateUtil.fetchVersionJson(
-                            "http://www.biliclassic.cn/api/version.json");
-                } catch (Exception e) {}
-
-                if (versionJson == null) {
-                    try {
-                        versionJson = UpdateUtil.fetchVersionJson(
-                                "http://7891vip.top/biliclassic/update.php");
-                    } catch (Exception e) {}
+                // 多源镜像 + 缓存（与 UpdateUtil.checkUpdate 同路径）：
+                // 24h 定时醒来时缓存仍新鲜则零流量；主源挂了自动切镜像。
+                String versionJson = tv.biliclassic.util.MirrorFetcher.fetchJson(
+                        getApplicationContext(), "api/version.json", 0, false);
+                if (versionJson != null && versionJson.length() > 0) {
+                    UpdateUtil.cacheVersionJson(versionJson);
                 }
 
                 final String finalVersionJson = versionJson;

@@ -32,6 +32,8 @@ public class ArticleActivity extends BaseActivity {
     private static final Pattern IMG_PATTERN = Pattern.compile(
             "<img[^>]*?src\\s*=\\s*[\"']?([^\"'\\s>]+)[\"']?[^>]*>",
             Pattern.CASE_INSENSITIVE);
+    private static final Pattern LEADING_TITLE_PATTERN = Pattern.compile(
+            "(?is)^\\s*<h[1-3]\\b[^>]*>(.*?)</h[1-3]\\s*>");
 
     private long cvid;
     private String mHelpUrl;
@@ -128,12 +130,24 @@ public class ArticleActivity extends BaseActivity {
                         if (mContent != null) {
                             mContent.removeAllViews();
                             mImageUrls.clear();
-                            renderContent(finalHtml);
+                            renderContent(stripLeadingDuplicateTitle(finalHtml,
+                                    getIntent().getStringExtra("title")));
                         }
                     }
                 });
             }
         }, "HelpHtml").start();
+    }
+
+    private String stripLeadingDuplicateTitle(String html, String title) {
+        if (html == null || title == null || title.trim().length() == 0) return html;
+        Matcher matcher = LEADING_TITLE_PATTERN.matcher(html);
+        if (!matcher.find()) return html;
+
+        String heading = Html.fromHtml(matcher.group(1)).toString();
+        String normalizedHeading = heading.replace('\u00a0', ' ').trim().replaceAll("\\s+", " ");
+        String normalizedTitle = title.replace('\u00a0', ' ').trim().replaceAll("\\s+", " ");
+        return normalizedHeading.equals(normalizedTitle) ? html.substring(matcher.end()) : html;
     }
 
     private void loadArticle() {

@@ -287,19 +287,7 @@ public class MetroHomeActivity extends BaseActivity {
             @Override
             public void run() {
                 try {
-                    android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
-                    o.inJustDecodeBounds = true;
-                    android.graphics.BitmapFactory.decodeFile(path, o);
-                    int outW = o.outWidth;
-                    int outH = o.outHeight;
-                    if (outW <= 0 || outH <= 0) return;
-                    int sample = 1;
-                    while (outW / sample > sw || outH / sample > sh) {
-                        sample <<= 1;
-                    }
-                    android.graphics.BitmapFactory.Options o2 = new android.graphics.BitmapFactory.Options();
-                    o2.inSampleSize = sample;
-                    final android.graphics.Bitmap raw = android.graphics.BitmapFactory.decodeFile(path, o2);
+                    final android.graphics.Bitmap raw = tv.biliclassic.util.BgUtil.decode(path, sw, sh);
                     if (raw == null) return;
                     // 毛玻璃：和经典版窗口背景用同一套（缩放 + 盒式模糊 + 夜间遮罩），不再直接上原图
                     final android.graphics.Bitmap bmp = tv.biliclassic.util.BgUtil.prepare(raw, sw, sh, night);

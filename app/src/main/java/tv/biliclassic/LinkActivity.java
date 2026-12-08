@@ -396,6 +396,20 @@ public class LinkActivity extends BaseActivity {
             goHome();
             return;
         }
+        if (BuildConfig.PLAYBACK_BENCHMARK && getIntent().getBooleanExtra("bili_bench_online", false)
+                && target.getComponent() != null
+                && VideoDetailActivity.class.getName().equals(target.getComponent().getClassName())) {
+            target.putExtra("autoplay", true);
+            android.util.Log.i("BiliBench", "online autoplay enabled");
+            int minFrames = getIntent().getIntExtra("bili_bench_min_frames", 0);
+            if (minFrames > 0) {
+                target.putExtra("bili_bench_min_frames", minFrames);
+                android.util.Log.i("BiliBench", "online minFrames=" + minFrames);
+            }
+            if (getIntent().getBooleanExtra("bili_bench_preroll", false)) {
+                target.putExtra("bili_bench_preroll", true);
+            }
+        }
         target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         try {
             startActivity(target);

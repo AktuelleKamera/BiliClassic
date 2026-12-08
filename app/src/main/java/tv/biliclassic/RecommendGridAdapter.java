@@ -38,6 +38,7 @@ public class RecommendGridAdapter extends BaseObservableAdapter<VideoCard> {
 
     private static final String TAG = "RecommendAdapter";
     private int numColumns = 2;
+    private boolean watchMode;
 
     public static int resolveColumns(Context context) {
         int pref = SharedPreferencesUtil.getInt(SharedPreferencesUtil.RECOMMEND_COLUMNS, 0);
@@ -61,6 +62,12 @@ public class RecommendGridAdapter extends BaseObservableAdapter<VideoCard> {
 
     public void setNumColumns(int numColumns) {
         this.numColumns = numColumns;
+        notifyDataSetChanged();
+    }
+
+    public void setWatchMode(boolean watchMode) {
+        if (this.watchMode == watchMode) return;
+        this.watchMode = watchMode;
         notifyDataSetChanged();
     }
 
@@ -110,12 +117,19 @@ public class RecommendGridAdapter extends BaseObservableAdapter<VideoCard> {
         }
 
         // 列数变化时重建行内 cell
-        if (row.getChildCount() != numColumns) {
+        boolean hasWatchItem = row.getChildCount() > 0
+                && row.getChildAt(0).findViewById(R.id.watch_recommend_card) != null;
+        if (row.getChildCount() != numColumns || hasWatchItem != watchMode) {
             row.removeAllViews();
             for (int i = 0; i < numColumns; i++) {
-                View cell = LayoutInflater.from(context).inflate(R.layout.item_recommend, row, false);
+                int itemLayout = watchMode ? R.layout.item_watch_recommend : R.layout.item_recommend;
+                View cell = LayoutInflater.from(context).inflate(itemLayout, row, false);
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                         0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+                if (watchMode) {
+                    lp.topMargin = DeviceUtil.dpToPx(7);
+                    lp.bottomMargin = DeviceUtil.dpToPx(7);
+                }
                 if (i < numColumns - 1) {
                     lp.rightMargin = DeviceUtil.dpToPx(8);
                 }
@@ -176,7 +190,8 @@ public class RecommendGridAdapter extends BaseObservableAdapter<VideoCard> {
             cell.setTag(h);
         }
 
-        int coverHeight = cellWidth * 9 / 16;
+        int coverWidth = watchMode ? cellWidth * 9 / 20 : cellWidth;
+        int coverHeight = watchMode ? coverWidth * 3 / 4 : coverWidth * 9 / 16;
         if (coverHeight > 0) {
             ViewGroup.LayoutParams p = h.coverContainer.getLayoutParams();
             if (p.height != coverHeight) {
@@ -242,7 +257,7 @@ public class RecommendGridAdapter extends BaseObservableAdapter<VideoCard> {
         if (hasCover) {
             float density = context.getResources().getDisplayMetrics().density;
             ImageLoader.bind(h.cover, item.cover, R.drawable.bili_default_image_tv_with_bg,
-                    Math.round(cellWidth / density), Math.round(coverHeight / density));
+                    Math.round(coverWidth / density), Math.round(coverHeight / density));
         } else {
             h.cover.setImageResource(R.drawable.bili_default_image_tv_with_bg);
         }

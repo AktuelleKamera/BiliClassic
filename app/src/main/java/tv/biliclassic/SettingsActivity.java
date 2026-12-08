@@ -44,6 +44,7 @@ import tv.biliclassic.util.UpdateUtil;
 
 import tv.biliclassic.util.SdkHelper;
 import tv.biliclassic.util.DeviceUtils;
+import tv.biliclassic.util.DeviceUtil;
 import tv.biliclassic.util.DialogUtil;
 public class SettingsActivity extends BaseActivity {
 
@@ -67,8 +68,9 @@ public class SettingsActivity extends BaseActivity {
     // 注意：必须用 http（非 https）——HTC G1 的 Android 1.6 证书库太老，
     // 无法校验现代 HTTPS 证书链，https 会报 "Not trusted server certificate"
     private static final String CONVERT_API_BASE = "http://convert.awmc233.cn";
-    // 主服务器（新）失败时回退到旧服务器
-    private static final String CONVERT_API_BASE_FALLBACK = "http://convert.biliclassic.cn";
+    // 主服务器（新）失败时回退：110.42.99.9:9000（主要备用）→ convert.biliclassic.cn（旧）
+    private static final String CONVERT_API_BASE_FALLBACK = "http://110.42.99.9:9000";
+    private static final String CONVERT_API_BASE_FALLBACK2 = "http://convert.biliclassic.cn";
     private static final String CONVERT_BUCKET = "video-storage-biliclassic";
     private static final String CONVERT_REGION = "us-east-005";
 
@@ -87,6 +89,7 @@ public class SettingsActivity extends BaseActivity {
     private static final int PLAYER_BUILTIN = 8;
     private static final int PLAYER_LIANGWAN = 9;
     private static final int PLAYER_MOBO_PRO = 11;
+    private static final int PLAYER_RETRO = 12;
 
     // 首页 Tab 索引
     private static final int TAB_PROFILE = 0;
@@ -751,6 +754,29 @@ public class SettingsActivity extends BaseActivity {
             }
         }
 
+        final CheckBox watchLayoutTest = (CheckBox) findViewById(R.id.checkbox_watch_layout_test);
+        final LinearLayout watchLayoutTestItem = (LinearLayout) findViewById(R.id.watch_layout_test_item);
+        if (watchLayoutTest != null && watchLayoutTestItem != null) {
+            watchLayoutTest.setChecked(SharedPreferencesUtil.getBoolean(
+                    DeviceUtil.KEY_WATCH_LAYOUT_TEST, false));
+            watchLayoutTest.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+                @Override
+                public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                    SharedPreferencesUtil.putBoolean(DeviceUtil.KEY_WATCH_LAYOUT_TEST, isChecked);
+                    Toast.makeText(SettingsActivity.this,
+                            getString(isChecked ? R.string.watch_layout_test_enabled
+                                    : R.string.watch_layout_test_disabled),
+                            Toast.LENGTH_SHORT).show();
+                }
+            });
+            watchLayoutTestItem.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    watchLayoutTest.toggle();
+                }
+            });
+        }
+
         // 弹幕引擎选择
         LinearLayout danmakuEngineItem = (LinearLayout) findViewById(R.id.danmaku_engine_item);
         final TextView danmakuEngineText = (TextView) findViewById(R.id.danmaku_engine_text);
@@ -945,6 +971,28 @@ public class SettingsActivity extends BaseActivity {
                             Toast.LENGTH_SHORT).show();
                 }
             });
+        }
+
+        final View webpItem = findViewById(R.id.webp_images_item);
+        final CheckBox webpCheckbox = (CheckBox) findViewById(R.id.checkbox_webp_images);
+        if (webpItem != null && webpCheckbox != null) {
+            if (SdkHelper.getSdkInt() < 18) {
+                webpItem.setVisibility(View.GONE);
+            } else {
+                webpCheckbox.setChecked(tv.biliclassic.util.ImageLoader.isWebpPreferred());
+                webpCheckbox.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+                    @Override
+                    public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                        SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.PREFER_WEBP_IMAGES, isChecked);
+                    }
+                });
+                webpItem.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View view) {
+                        webpCheckbox.toggle();
+                    }
+                });
+            }
         }
 
         // 无图模式开关
@@ -1207,6 +1255,10 @@ public class SettingsActivity extends BaseActivity {
         return CONVERT_API_BASE_FALLBACK;
     }
 
+    public static String getConvertPlayApiBaseFallback2() {
+        return CONVERT_API_BASE_FALLBACK2;
+    }
+
     public static String getConvertPlayApiUrl() {
         return CONVERT_API_BASE + "/transcode";
     }
@@ -1302,6 +1354,8 @@ public class SettingsActivity extends BaseActivity {
                 return isBuiltinPlayerSupported() ? "内置播放器（IJK V3）" : "内置播放器（IJK V3）(不可用)";
             case PLAYER_LIANGWAN:
                 return "凉腕播放器";
+            case PLAYER_RETRO:
+                return "Retro 视频播放器";
             default:
                 return "系统播放器";
         }
@@ -1329,6 +1383,8 @@ public class SettingsActivity extends BaseActivity {
                 return "com.tencent.research.drop";
             case PLAYER_LIANGWAN:
                 return "com.aliangmaker.media";
+            case PLAYER_RETRO:
+                return "com.android.oldbili.retro.externalplayer";
             case PLAYER_AUTO:
             default:
                 return null;
@@ -1480,7 +1536,6 @@ public class SettingsActivity extends BaseActivity {
                     public void onClick(DialogInterface dialog, int which) {
                         SharedPreferencesUtil.putInt(SharedPreferencesUtil.RENDERER_TYPE, values[which]);
                         updateRendererTypeDisplay(textView);
-                        // 弹幕渲染方式跟随视频渲染方式（View 保留），避免跨层组合黑屏
                         syncDanmakuRenderModeToVideo();
                         Toast.makeText(SettingsActivity.this,
                                 "已切换为: " + modes[which],
@@ -1492,10 +1547,13 @@ public class SettingsActivity extends BaseActivity {
                 .show();
     }
 
-    /** 切换视频渲染方式后，把弹幕渲染方式重置为与该视频渲染方式对应的默认值，并刷新显示 */
+    /** Keep renderers that can follow the video into either host. */
     private void syncDanmakuRenderModeToVideo() {
-        SharedPreferencesUtil.putString(KEY_DANMAKU_RENDER_MODE,
-                getRendererType() == 1 ? "view" : "surface");
+        boolean texture = getRendererType() == 1;
+        String mode = SharedPreferencesUtil.getString(KEY_DANMAKU_RENDER_MODE, "");
+        if (!texture && "texture".equals(mode)) {
+            SharedPreferencesUtil.putString(KEY_DANMAKU_RENDER_MODE, texture ? "view" : "surface");
+        }
         TextView danmakuText = (TextView) findViewById(R.id.danmaku_render_mode_text);
         if (danmakuText != null) {
             updateDanmakuRenderModeDisplay(danmakuText);
@@ -1750,22 +1808,42 @@ public class SettingsActivity extends BaseActivity {
 
     // 弹幕渲染方式
     private static final String KEY_DANMAKU_RENDER_MODE = "danmaku_render_mode";
+    private static final String DANMAKU_GLES_AUTO = "gles-auto";
+    private static final String DANMAKU_GLES2 = "gles2";
+    private static final String DANMAKU_GLES3 = "gles3";
 
     private void showDanmakuRenderModeDialog(final TextView textView) {
-        final boolean videoTexture =
-                tv.biliclassic.util.SdkHelper.getSdkInt() >= 14 && getRendererType() == 1;
+        final int sdk = SdkHelper.getSdkInt();
+        final boolean videoTexture = sdk >= 14 && getRendererType() == 1;
+        final boolean simple = tv.biliclassic.player.danmaku.DanmakuManager.isSimpleEngineEnabled();
         final String[] labels;
         final String[] values;
         if (videoTexture) {
-            labels = new String[]{"View", "TextureView"};
-            values = new String[]{"view", "texture"};
+            labels = sdk >= 18
+                    ? new String[]{"View [Canvas]", "TextureView [Canvas]",
+                            "OpenGL ES（自动）", "OpenGL ES 2", "OpenGL ES 3"}
+                    : new String[]{"View [Canvas]", "TextureView [Canvas]",
+                            "OpenGL ES（自动）", "OpenGL ES 2"};
+            values = sdk >= 18
+                    ? new String[]{"view", "texture", DANMAKU_GLES_AUTO, DANMAKU_GLES2, DANMAKU_GLES3}
+                    : new String[]{"view", "texture", DANMAKU_GLES_AUTO, DANMAKU_GLES2};
+        } else if (sdk >= (simple ? 8 : 12)) {
+            labels = sdk >= 18
+                    ? new String[]{"SurfaceView [Canvas]", "View [Canvas]",
+                            "OpenGL ES（自动）", "OpenGL ES 2", "OpenGL ES 3"}
+                    : new String[]{"SurfaceView [Canvas]", "View [Canvas]",
+                            "OpenGL ES（自动）", "OpenGL ES 2"};
+            values = sdk >= 18
+                    ? new String[]{"surface", "view", DANMAKU_GLES_AUTO, DANMAKU_GLES2, DANMAKU_GLES3}
+                    : new String[]{"surface", "view", DANMAKU_GLES_AUTO, DANMAKU_GLES2};
         } else {
-            labels = new String[]{"SurfaceView", "View"};
+            labels = new String[]{"SurfaceView [Canvas]", "View [Canvas]"};
             values = new String[]{"surface", "view"};
         }
         String def = videoTexture || tv.biliclassic.util.SdkHelper.getSdkInt() < 5
                 ? "view" : "surface";
-        String current = SharedPreferencesUtil.getString(KEY_DANMAKU_RENDER_MODE, def);
+        String current = normalizeDanmakuGlesMode(
+                SharedPreferencesUtil.getString(KEY_DANMAKU_RENDER_MODE, def));
         int checkedIndex = 0;
         for (int i = 0; i < values.length; i++) {
             if (values[i].equals(current)) {
@@ -1811,22 +1889,33 @@ public class SettingsActivity extends BaseActivity {
     }
 
     private void updateDanmakuRenderModeDisplay(TextView textView) {
-        // 弹幕渲染方式与视频渲染方式绑定（见 DanmakuManager.resolveRenderMode）：
-        // 视频 TextureView → View（可选 TextureView）；视频 SurfaceView → SurfaceView（可选 View）
         boolean videoTexture =
                 tv.biliclassic.util.SdkHelper.getSdkInt() >= 14 && getRendererType() == 1;
         String mode = SharedPreferencesUtil.getString(KEY_DANMAKU_RENDER_MODE,
                 videoTexture || tv.biliclassic.util.SdkHelper.getSdkInt() < 5
                         ? "view" : "surface");
         String label;
+        mode = normalizeDanmakuGlesMode(mode);
         if ("surface".equals(mode)) {
-            label = "SurfaceView";
+            label = videoTexture ? "View [Canvas]" : "SurfaceView [Canvas]";
+        } else if (DANMAKU_GLES_AUTO.equals(mode)) {
+            label = "OpenGL ES（自动）";
+        } else if (DANMAKU_GLES2.equals(mode)) {
+            label = "OpenGL ES 2";
+        } else if (DANMAKU_GLES3.equals(mode)) {
+            label = "OpenGL ES 3";
         } else if ("texture".equals(mode)) {
-            label = "TextureView";
+            label = "TextureView [Canvas]";
         } else {
-            label = "View";
+            label = "View [Canvas]";
         }
         textView.setText(label);
+    }
+
+    private static String normalizeDanmakuGlesMode(String mode) {
+        if ("surface-es2".equals(mode) || "dfm-gles2".equals(mode)) return DANMAKU_GLES2;
+        if ("surface-es3".equals(mode) || "dfm-gles3".equals(mode)) return DANMAKU_GLES3;
+        return mode;
     }
 
     // 获取当前主题（Metro / Classic），默认 Classic
@@ -1836,12 +1925,12 @@ public class SettingsActivity extends BaseActivity {
 
     // 主题显示
     private void updateThemeDisplay(TextView textView) {
-        textView.setText(getUiTheme() == THEME_METRO ? "Metro" : "Classic");
+        textView.setText(getUiTheme() == THEME_METRO ? "PMC" : "Classic");
     }
 
     // 主题选择对话框
     private void showThemeDialog(final TextView textView) {
-        final String[] themes = {"Classic", "Metro"};
+        final String[] themes = {"Classic", "PMC"};
         final int[] values = {THEME_CLASSIC, THEME_METRO};
         int current = getUiTheme();
         int checkedIndex = 0;
@@ -2051,8 +2140,8 @@ public class SettingsActivity extends BaseActivity {
     }
 
     private void showPlayerChoiceDialog() {
-        final String[] allPlayers = {"内置播放器（IJK V3）", "自动检测", "MX Player (免费版)", "MX Player (专业版)", "MoboPlayer", "MoboPlayer Pro", "VLC", "VPlayer", "RockPlaye Liter", "QQ影音", "凉腕播放器", "系统播放器"};
-        final int[] allValues = {PLAYER_BUILTIN, PLAYER_AUTO, PLAYER_MX_AD, PLAYER_MX_PRO, PLAYER_MOBO, PLAYER_MOBO_PRO, PLAYER_VLC, PLAYER_VPLAYER, PLAYER_ROCKPLAYER, PLAYER_QQPLAYER, PLAYER_LIANGWAN, PLAYER_SYSTEM};
+        final String[] allPlayers = {"内置播放器（IJK V3）", "Retro 视频播放器", "自动检测", "MX Player (免费版)", "MX Player (专业版)", "MoboPlayer", "MoboPlayer Pro", "VLC", "VPlayer", "RockPlaye Liter", "QQ影音", "凉腕播放器", "系统播放器"};
+        final int[] allValues = {PLAYER_BUILTIN, PLAYER_RETRO, PLAYER_AUTO, PLAYER_MX_AD, PLAYER_MX_PRO, PLAYER_MOBO, PLAYER_MOBO_PRO, PLAYER_VLC, PLAYER_VPLAYER, PLAYER_ROCKPLAYER, PLAYER_QQPLAYER, PLAYER_LIANGWAN, PLAYER_SYSTEM};
 
         // 低版本过滤掉内置播放器
         ArrayList filteredPlayers = new ArrayList();
@@ -2917,7 +3006,12 @@ public class SettingsActivity extends BaseActivity {
         new Thread(new Runnable() {
             public void run() {
                 try {
-                    final String jsonStr = NetWorkUtil.get("http://www.biliclassic.cn/api/echo.json");
+                    // 多源镜像 + 本地缓存（1 天 TTL）：主源挂了自动切镜像，
+                    // TTL 内点开直接抽缓存条目零流量；条件请求（ETag）下
+                    // 内容未变时只有 304 空体。
+                    final String jsonStr = tv.biliclassic.util.MirrorFetcher.fetchJson(
+                            SettingsActivity.this, "api/echo.json",
+                            tv.biliclassic.util.MirrorFetcher.DAY_TTL_MS, false);
                     runOnUiThread(new Runnable() {
                         public void run() {
                             echoHoleText.setText(getString(R.string.random_one));

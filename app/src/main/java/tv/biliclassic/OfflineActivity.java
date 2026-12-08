@@ -287,20 +287,26 @@ public class OfflineActivity extends BaseActivity {
             return;
         }
 
-        Intent intent = new Intent(Intent.ACTION_VIEW);
-        Uri videoUri = SdkHelper.getSdkInt() >= 24
-                ? FileProviderCompat.getUriForFile(this, item.videoFile)
-                : Uri.fromFile(item.videoFile);
-        intent.setDataAndType(videoUri, "video/mp4");
-        if (SdkHelper.getSdkInt() >= 24) {
-            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        }
         String preferredPlayer = SettingsActivity.getPlayerPackageName();
-        if (preferredPlayer != null) {
-            try { Intent.class.getMethod("setPackage", String.class).invoke(intent, new Object[]{preferredPlayer}); } catch (Exception ignored) {};
-            // 直接尝试启动；queryIntentActivities 对 FileProvider content URI 会因权限过滤误判 0，
-            // 导致装了播放器也被降级。改为 try-catch。
+        Intent intent;
+        if (tv.biliclassic.player.ExternalPlayerExtras.isRetro(preferredPlayer)) {
+            intent = tv.biliclassic.player.ExternalPlayerExtras.newRetroIntent();
+        } else {
+            intent = new Intent(Intent.ACTION_VIEW);
+            Uri videoUri = SdkHelper.getSdkInt() >= 24
+                    ? FileProviderCompat.getUriForFile(this, item.videoFile)
+                    : Uri.fromFile(item.videoFile);
+            intent.setDataAndType(videoUri, "video/mp4");
+            if (SdkHelper.getSdkInt() >= 24) {
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            }
+            if (preferredPlayer != null) {
+                try { Intent.class.getMethod("setPackage", String.class).invoke(intent, new Object[]{preferredPlayer}); } catch (Exception ignored) {};
+                // 直接尝试启动；queryIntentActivities 对 FileProvider content URI 会因权限过滤误判 0，
+                // 导致装了播放器也被降级。改为 try-catch。
+            }
         }
+        intent.putExtra("path", item.videoFile.getAbsolutePath());
         try {
             startActivity(intent);
         } catch (Exception e) {

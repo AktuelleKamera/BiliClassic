@@ -66,7 +66,7 @@ public class BangumiApi {
             JSONObject bangumi = list.getJSONObject(i);
             VideoCard card = new VideoCard();
             card.type = "media_bangumi";
-            card.aid = bangumi.getLong("media_id");
+            card.seasonId = bangumi.optLong("season_id", 0L);
             card.title = bangumi.getString("title");
             card.cover = bangumi.getString("cover");
             card.view = StringUtil.toWan(bangumi.getJSONObject("stat").optLong("view"));

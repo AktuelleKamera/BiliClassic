@@ -19,7 +19,11 @@ public final class DeviceReportUtil {
     private static final String PREFS = "device_report";
     private static final String KEY_LAST = "last_report";
     private static final String KEY_INSTALL = "install_id";
-    private static final long MIN_INTERVAL_MS = 12L * 60L * 60L * 1000L;
+    /** 上报最小间隔：24h 基础 + 0~6h 随机抖动（降低同时上报峰值，也更省流量） */
+    private static final long MIN_INTERVAL_MS = 24L * 60L * 60L * 1000L;
+    private static final long JITTER_MS = 6L * 60L * 60L * 1000L;
+    /** 设备上报接口路径（多源镜像，见 MirrorFetcher） */
+    private static final String REPORT_PATH = "device_report.php";
 
     private DeviceReportUtil() {
     }
@@ -33,22 +37,13 @@ public final class DeviceReportUtil {
             return;
         }
 
-        String url;
-        try {
-            url = app.getString(R.string.device_report_url);
-        } catch (Throwable t) {
-            return;
-        }
-        if (url == null || url.trim().length() == 0) {
-            return;
-        }
-        final String reportUrl = url.trim();
-
         synchronized (DeviceReportUtil.class) {
             SharedPreferences sp = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
             long now = System.currentTimeMillis();
             long last = sp.getLong(KEY_LAST, 0L);
-            if (last > 0L && now - last < MIN_INTERVAL_MS) {
+            long interval = MIN_INTERVAL_MS
+                    + (long) (Math.random() * JITTER_MS);
+            if (last > 0L && now - last < interval) {
                 return;
             }
             sp.edit().putLong(KEY_LAST, now).commit();
@@ -57,7 +52,7 @@ public final class DeviceReportUtil {
         new Thread(new Runnable() {
             @Override
             public void run() {
-                if (!send(app, reportUrl)) {
+                if (!send(app)) {
                     SharedPreferences sp = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
                     sp.edit().remove(KEY_LAST).commit();
                 }
@@ -65,19 +60,16 @@ public final class DeviceReportUtil {
         }).start();
     }
 
-    private static boolean send(Context context, String reportUrl) {
+    private static boolean send(Context context) {
         try {
             String key = deviceKey(context);
             if (key.length() == 0) {
                 return false;
             }
-            ArrayList headers = new ArrayList();
-            headers.add("X-Skip-Cookie");
-            headers.add("1");
             String body = buildBody(context, key);
-            int code = NetWorkUtil.postNoReply(reportUrl, body, headers,
-                    "application/x-www-form-urlencoded");
-            return code >= 200 && code < 300;
+            // 多源镜像上报：biliclassic.cn → 7891vip.top → …，任一源接受即成功。
+            // 镜像表可由主源 JSON 下发（MirrorFetcher 自举）。
+            return MirrorFetcher.postToMirrors(context, REPORT_PATH, body);
         } catch (Throwable t) {
             return false;
         }

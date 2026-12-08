@@ -14,6 +14,7 @@ public class DeviceUtil {
     private static final String TAG = "DeviceUtil";
 
     private static final String KEY_FORCE_TV_MODE = "force_tv_mode";
+    public static final String KEY_WATCH_LAYOUT_TEST = "watch_layout_test";
     private static Boolean sAutoTvCache;
 
     /** 「平板模式」开关 key未写入=按设备尺寸自动判断 */
@@ -158,6 +159,17 @@ public class DeviceUtil {
     public static boolean isTouchScreen(Context context) {
         PackageManager pm = context.getPackageManager();
         return hasSystemFeature(pm, "android.hardware.touchscreen");
+    }
+
+    /** Watch feed layout is automatic on Wear/round devices and can be forced for phone previews. */
+    public static boolean isWatchLayout(Context context, android.view.View attachedView) {
+        if (SharedPreferencesUtil.getBoolean(KEY_WATCH_LAYOUT_TEST, false)) {
+            return true;
+        }
+        if (context != null && hasSystemFeature(context.getPackageManager(), "android.hardware.type.watch")) {
+            return true;
+        }
+        return attachedView != null && isRoundScreen(attachedView);
     }
 
     /**

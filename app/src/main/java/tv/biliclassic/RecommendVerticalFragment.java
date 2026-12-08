@@ -231,6 +231,7 @@ public class RecommendVerticalFragment extends Fragment {
     private boolean mAnimating = false;
     private Runnable mAnimRunnable;
     private Runnable mPendingActivate;
+    private Runnable mChildRetryRunnable;
 
     private void snapToPosition(int pos) {
         View child = mListView.getChildAt(pos - mListView.getFirstVisiblePosition());
@@ -272,8 +273,11 @@ public class RecommendVerticalFragment extends Fragment {
     }
 
     private void updateActivePage(int pos) {
-        // 同一页重复激活时直接跳过，避免把正在播的视频停掉重放
-        if (pos == mActivePosition && mActiveView != null) {
+        // 同一页重复激活时直接跳过，避免把正在播的视频停掉重放。
+        // 但缓存里没有该页地址时仍要继续（上次激活可能因 child 未布局/取址
+        // 失败而中断，滑走再滑回必须能重试，否则"只有首个视频正常加载"）。
+        if (pos == mActivePosition && mActiveView != null
+                && mPlayCache.get(pos) != null) {
             return;
         }
         stopViewPlayback(mActiveView);
@@ -289,6 +293,20 @@ public class RecommendVerticalFragment extends Fragment {
         mActiveView = child;
         android.util.Log.e(TAG, "激活第 " + pos + " 页");
         if (child == null) {
+            // ListView 尚未布局出目标 child（动画翻页刚 setSelectionFromTop 完）。
+            // 之前直接 return，激活流程永久断掉；post 到下一帧重试。
+            final int retryPos = pos;
+            if (mChildRetryRunnable != null) {
+                mHandler.removeCallbacks(mChildRetryRunnable);
+            }
+            mChildRetryRunnable = new Runnable() {
+                public void run() {
+                    if (mActivePosition == retryPos) {
+                        updateActivePage(retryPos);
+                    }
+                }
+            };
+            mHandler.post(mChildRetryRunnable);
             return;
         }
 
@@ -348,21 +366,11 @@ public class RecommendVerticalFragment extends Fragment {
                     pd.bvid = card.bvid;
                     pd.cid = cid;
                     pd.qn = SettingsActivity.getVideoQuality();
-                    try {
-                        PlayerApi.getVideoMp4(pd);
-                    } catch (Exception mp4Err) {
-                        android.util.Log.e(TAG, pos + " getVideoMp4 失败: " + mp4Err);
-                        PlayerData pd2 = new PlayerData();
-                        pd2.bvid = card.bvid;
-                        pd2.cid = cid;
-                        pd2.qn = pd.qn;
-                        pd2.timeStamp = 0;
-                        PlayerApi.getVideo(pd2, false);
-                        if (pd2.audioUrl != null && pd2.audioUrl.length() > 0) {
-                            throw new Exception("该视频仅 DASH 格式，竖屏模式不支持");
-                        }
-                        pd.videoUrl = pd2.videoUrl;
-                    }
+                    // MP4(durl) 为主：getVideoMp4 内部已做 platform=pc → html5
+                    // 两轮重试。B 站对 PC 参数逐步下线 durl 返回，html5 参数
+                    // 下 MP4 直链仍在。仍取不到时直接报错（fMP4 双轨 DASH
+                    // VideoView 解不了，TS 转封装尚不完善不引入）。
+                    PlayerApi.getVideoMp4(pd);
                     final String raw = pd.videoUrl;
                     if (raw == null || raw.length() == 0) {
                         notifyFail(pos, "未取得播放地址");
@@ -397,12 +405,11 @@ public class RecommendVerticalFragment extends Fragment {
 
     private void playViaProxy(final int pos, final String remoteUrl) {
         try {
-            String local = ProxyStreamService.startProxyForExternal(
-                    getActivity(), remoteUrl, getProxyHeaders());
-            if (local == null || local.length() == 0) {
-                local = remoteUrl;
+            // 先校验再启动代理：startProxyForExternal 会 stop 旧代理，若此时
+            // 用户已滑走（pos != mActivePosition），会把别的视频的代理掐掉
+            if (pos != mActivePosition || mActiveView == null) {
+                return;
             }
-            android.util.Log.e(TAG, pos + " 播放: " + local);
             View child = mActiveView;
             if (child == null || pos != mActivePosition) {
                 return;
@@ -410,16 +417,23 @@ public class RecommendVerticalFragment extends Fragment {
             VideoView vv = (VideoView) child.findViewById(R.id.video_view);
             ImageView cover = (ImageView) child.findViewById(R.id.cover);
             ProgressBar pb = (ProgressBar) child.findViewById(R.id.item_progress);
-            if (vv != null) {
-                playVideo(vv, cover, pb, local);
+            if (vv == null) {
+                return;
             }
+            String local = ProxyStreamService.startProxyForExternal(
+                    getActivity(), remoteUrl, getProxyHeaders());
+            if (local == null || local.length() == 0) {
+                local = remoteUrl;
+            }
+            android.util.Log.e(TAG, pos + " 播放: " + local);
+            playVideo(pos, vv, cover, pb, local);
         } catch (Exception e) {
             android.util.Log.e(TAG, pos + " 代理启动失败", e);
             notifyFail(pos, e.getMessage());
         }
     }
 
-    private void playVideo(final VideoView vv, final ImageView cover, final ProgressBar pb, final String url) {
+    private void playVideo(final int pos, final VideoView vv, final ImageView cover, final ProgressBar pb, final String url) {
         vv.setVideoURI(Uri.parse(url));
         vv.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
             public void onPrepared(MediaPlayer mp) {
@@ -437,7 +451,12 @@ public class RecommendVerticalFragment extends Fragment {
         vv.setOnErrorListener(new MediaPlayer.OnErrorListener() {
             public boolean onError(MediaPlayer mp, int what, int extra) {
                 android.util.Log.e(TAG, "播放错误 what=" + what + " extra=" + extra);
-                notifyFail(mActivePosition, "播放失败(" + what + "/" + extra + ")");
+                // 失败清掉该页缓存，滑走再滑回能重新取址（缓存失败态会导致永久黑屏）
+                if (pos == mActivePosition) {
+                    mPlayCache.delete(pos);
+                    mUrlCache.delete(pos);
+                }
+                notifyFail(pos, "播放失败(" + what + "/" + extra + ")");
                 return true;
             }
         });

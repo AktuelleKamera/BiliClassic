@@ -13,6 +13,7 @@ import org.json.JSONObject;
 import java.io.File;
 
 import tv.biliclassic.util.NetWorkUtil;
+import tv.biliclassic.util.MirrorFetcher;
 import tv.biliclassic.widget.StarWarsCrawlView;
 
 /**
@@ -79,7 +80,8 @@ public class EasterEggActivity extends Activity {
             public void run() {
                 String joined = "";
                 try {
-                    String json = NetWorkUtil.get(ECHO_JSON);
+                    String json = MirrorFetcher.fetchJson(EasterEggActivity.this,
+                            "api/echo.json", MirrorFetcher.DAY_TTL_MS, false);
                     JSONArray arr = new JSONArray(NetWorkUtil.sanitizeJson(json));
                     StringBuilder sb = new StringBuilder();
                     for (int i = 0; i < arr.length(); i++) {

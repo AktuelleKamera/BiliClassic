@@ -24,7 +24,6 @@ import android.widget.Toast;
 import org.json.JSONObject;
 
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -48,7 +47,7 @@ import tv.biliclassic.util.DialogUtil;
 public class ProfileFragment extends Fragment {
 
     private static final String TAG = "ProfileFragment";
-    private static final String AVATAR_FILE_NAME = "avatar_cache.jpg";
+    private static final String AVATAR_FILE_NAME = "avatar_verified.jpg";
 
     // list 选项图标 Drawable 静态缓存（2.x 上每次 inflate 都重新解码资源图，缓存后只解码一次）
     private static final Map<Integer, android.graphics.drawable.Drawable> sIconCache =
@@ -908,6 +907,15 @@ public class ProfileFragment extends Fragment {
                                 }
                             }
                         });
+                    } else {
+                        mainHandler.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (isAdded() && ivAvatar != null && savedUrl.equals(ivAvatar.getTag())) {
+                                    fetchUserName(mid);
+                                }
+                            }
+                        });
                     }
                 }
             });
@@ -920,6 +928,7 @@ public class ProfileFragment extends Fragment {
 
     private Bitmap decodeAvatarFile(File file) {
         try {
+            if (!tv.biliclassic.util.CompleteImageFile.check(file)) return null;
             android.graphics.BitmapFactory.Options bounds =
                     new android.graphics.BitmapFactory.Options();
             bounds.inJustDecodeBounds = true;
@@ -946,10 +955,7 @@ public class ProfileFragment extends Fragment {
     private void saveAvatarToFile(Bitmap bitmap, long mid) {
         try {
             File avatarFile = getAvatarFile();
-            FileOutputStream fos = new FileOutputStream(avatarFile);
-            bitmap.compress(Bitmap.CompressFormat.JPEG, 80, fos);
-            fos.flush();
-            fos.close();
+            if (!ImageLoader.saveJpeg(bitmap, avatarFile, 80)) return;
             SharedPreferencesUtil.putLong("avatar_mid", mid);
             Log.d(TAG, "头像已保存到: " + avatarFile.getAbsolutePath());
         } catch (Exception e) {

@@ -196,7 +196,10 @@ public class UserProfileActivity extends BaseActivity {
     }
 
     private void initViews() {
-        ivAvatar = (ImageView) findViewById(R.id.iv_avatar);
+        listView = (ListView) findViewById(R.id.list_view);
+        View profileHeader = getLayoutInflater().inflate(R.layout.header_user_profile, listView, false);
+        listView.addHeaderView(profileHeader, null, false);
+        ivAvatar = (ImageView) profileHeader.findViewById(R.id.iv_avatar);
         if (ivAvatar != null) {
             ivAvatar.setOnClickListener(new View.OnClickListener() {
                 @Override
@@ -216,16 +219,15 @@ public class UserProfileActivity extends BaseActivity {
             });
         }
         tvUserNameTitle = (TextView) findViewById(R.id.tv_user_name_title);
-        tvUserSign = (TextView) findViewById(R.id.tv_user_sign);
-        tvFans = (TextView) findViewById(R.id.tv_fans);
-        ivLevel = (ImageView) findViewById(R.id.tv_level);      // 注意 id 为 tv_level
-        tvFollowing = (TextView) findViewById(R.id.tv_following);
+        tvUserSign = (TextView) profileHeader.findViewById(R.id.tv_user_sign);
+        tvFans = (TextView) profileHeader.findViewById(R.id.tv_fans);
+        ivLevel = (ImageView) profileHeader.findViewById(R.id.tv_level);
+        tvFollowing = (TextView) profileHeader.findViewById(R.id.tv_following);
         loadingLayout = findViewById(R.id.loading_layout);
         contentLayout = findViewById(R.id.content_layout);
-        listView = (ListView) findViewById(R.id.list_view);
-        videoProgressBar = (LoadingBarView) findViewById(R.id.video_progress);
+        videoProgressBar = (LoadingBarView) profileHeader.findViewById(R.id.video_progress);
         videoProgressBar.bindBackground(listView);
-        videoEmptyView = (TextView) findViewById(R.id.video_empty_view);
+        videoEmptyView = (TextView) profileHeader.findViewById(R.id.video_empty_view);
 
         footerView = getLayoutInflater().inflate(R.layout.list_footer, null);
         footerBar = (LoadingBarView) footerView;
@@ -234,17 +236,12 @@ public class UserProfileActivity extends BaseActivity {
 
         listView.setDivider(null);
         listView.setDividerHeight(0);
-        listView.setEmptyView(videoEmptyView);
         listView.setSelector(tv.biliclassic.metro.MetroTheme.isNight()
                 ? R.drawable.focus_outline_transparent : R.drawable.focus_solid_pink);
         listView.setDrawSelectorOnTop(true);
         listView.setItemsCanFocus(false);
         listView.setFocusable(true);
         listView.setFocusableInTouchMode(true);
-
-        tvUserSign.setMaxWidth(Integer.MAX_VALUE);
-        tvUserSign.setMaxLines(Integer.MAX_VALUE);
-        tvUserSign.setEllipsize(null);
 
         videoAdapter = new VideoListAdapter(videoList);
         articleAdapter = new VideoListAdapter(articleList);
@@ -269,20 +266,20 @@ public class UserProfileActivity extends BaseActivity {
                     setScrolling(false);
                     if (currentMode == MODE_DYNAMIC) {
                         if (!isLoadingDynamics && !isDynamicEnd && dynamicList.size() > 0) {
-                            int lastVisible = view.getLastVisiblePosition();
+                            int lastVisible = view.getLastVisiblePosition() - listView.getHeaderViewsCount();
                             if (lastVisible >= dynamicAdapter.getCount() - 1) {
                                 loadMoreDynamics();
                             }
                         }
                     } else if (currentMode == MODE_ARTICLE) {
                         if (!isLoadingArticles && !isArticleEnd && articleList.size() > 0) {
-                            int lastVisible = view.getLastVisiblePosition();
+                            int lastVisible = view.getLastVisiblePosition() - listView.getHeaderViewsCount();
                             if (lastVisible >= articleAdapter.getCount() - 1) {
                                 loadMoreArticles();
                             }
                         }
                     } else if (!isLoadingMore && !isLoadingVideos && !isVideoEnd) {
-                        int lastVisible = view.getLastVisiblePosition();
+                        int lastVisible = view.getLastVisiblePosition() - listView.getHeaderViewsCount();
                         int totalCount = videoAdapter.getCount();
                         if (lastVisible >= totalCount - 1 && totalCount > 0) {
                             isLoadingMore = true;
@@ -296,21 +293,21 @@ public class UserProfileActivity extends BaseActivity {
 
             @Override
             public void onScroll(AbsListView view, int firstVisibleItem, int visibleItemCount, int totalItemCount) {
+                int headers = listView.getHeaderViewsCount();
+                int count = totalItemCount - headers - listView.getFooterViewsCount();
+                int lastVisible = firstVisibleItem + visibleItemCount - 1 - headers;
+                if (count <= 0 || lastVisible < Math.max(0, count - 2)) return;
                 if (currentMode == MODE_DYNAMIC) {
-                    if (!isLoadingDynamics && !isDynamicEnd && totalItemCount > 0
-                            && firstVisibleItem + visibleItemCount >= totalItemCount - 3) {
+                    if (!isLoadingDynamics && !isDynamicEnd) {
                         loadMoreDynamics();
                     }
                 } else if (currentMode == MODE_ARTICLE) {
-                    if (!isLoadingArticles && !isArticleEnd && totalItemCount > 0
-                            && firstVisibleItem + visibleItemCount >= totalItemCount - 3) {
+                    if (!isLoadingArticles && !isArticleEnd) {
                         loadMoreArticles();
                     }
-                } else if (!isLoadingMore && !isLoadingVideos && !isVideoEnd && totalItemCount > 0) {
-                    if (firstVisibleItem + visibleItemCount >= totalItemCount - 3) {
-                        isLoadingMore = true;
-                        loadMoreVideos();
-                    }
+                } else if (!isLoadingMore && !isLoadingVideos && !isVideoEnd) {
+                    isLoadingMore = true;
+                    loadMoreVideos();
                 }
             }
         });
@@ -362,16 +359,17 @@ public class UserProfileActivity extends BaseActivity {
                 && action != tv.biliclassic.util.KeyBindingUtil.ACTION_PAGE_DOWN) {
             return super.dispatchKeyEvent(event);
         }
-        int count = listView.getAdapter().getCount();
-        if (count <= 0) return true;
+        int firstData = listView.getHeaderViewsCount();
+        int count = listView.getAdapter().getCount() - listView.getFooterViewsCount();
+        if (count <= firstData) return super.dispatchKeyEvent(event);
         if (!mSpaceKeyNavActive) {
             mSpaceKeyNavActive = true;
-            mSpaceNavIndex = listView.getFirstVisiblePosition();
+            mSpaceNavIndex = Math.max(firstData, Math.min(count - 1, listView.getFirstVisiblePosition()));
             applySpaceSelection();
             return true;
         }
         if (event.getRepeatCount() != 0) return true;
-        if (mSpaceNavIndex < 0 || mSpaceNavIndex >= count) mSpaceNavIndex = 0;
+        if (mSpaceNavIndex < firstData || mSpaceNavIndex >= count) mSpaceNavIndex = firstData;
         if (action == tv.biliclassic.util.KeyBindingUtil.ACTION_PAGE_UP
                 || action == tv.biliclassic.util.KeyBindingUtil.ACTION_PAGE_DOWN) {
             int first = listView.getFirstVisiblePosition();
@@ -379,15 +377,17 @@ public class UserProfileActivity extends BaseActivity {
             int page = Math.max(1, last - first);
             mSpaceNavIndex += action == tv.biliclassic.util.KeyBindingUtil.ACTION_PAGE_UP
                     ? -page : page;
-            if (mSpaceNavIndex < 0) mSpaceNavIndex = 0;
+            if (mSpaceNavIndex < firstData) mSpaceNavIndex = firstData;
             if (mSpaceNavIndex >= count) mSpaceNavIndex = count - 1;
             applySpaceSelection();
             return true;
         }
         if (action == tv.biliclassic.util.KeyBindingUtil.ACTION_UP) {
-            if (mSpaceNavIndex > 0) {
+            if (mSpaceNavIndex > firstData) {
                 mSpaceNavIndex--;
                 applySpaceSelection();
+            } else {
+                listView.setSelection(0);
             }
             return true;
         }
@@ -455,8 +455,7 @@ public class UserProfileActivity extends BaseActivity {
         currentMode = mode;
         mSpaceNavIndex = 0;
         clearSpaceHighlight();
-        listView.setSelection(0);
-        listView.setAdapter(null);
+        videoEmptyView.setVisibility(View.GONE);
         if (mode == MODE_VIDEO) {
             listView.setAdapter(videoAdapter);
             videoEmptyView.setText(getString(R.string.user_has_no_videos));
@@ -484,7 +483,15 @@ public class UserProfileActivity extends BaseActivity {
                 footerBar.show();
             }
         }
-        listView.setEmptyView(videoEmptyView);
+        listView.setSelection(0);
+        updateSpaceEmptyView();
+    }
+
+    private void updateSpaceEmptyView() {
+        int count = currentMode == MODE_DYNAMIC ? dynamicList.size()
+                : currentMode == MODE_ARTICLE ? articleList.size() : videoList.size();
+        videoEmptyView.setVisibility(count == 0 && videoProgressBar.getVisibility() != View.VISIBLE
+                ? View.VISIBLE : View.GONE);
     }
 
     @Override
@@ -751,11 +758,6 @@ public class UserProfileActivity extends BaseActivity {
             urlStr = "http://" + urlStr.substring(8);
         }
 
-        if (urlStr != null && urlStr.indexOf(".webp") > 0) {
-            urlStr = urlStr.replace(".webp", ".jpg");
-            Log.e("UserProfile", "webp 转换为 jpg: " + urlStr);
-        }
-
         if (!urlStr.startsWith("http://") && !urlStr.startsWith("https://")) {
             urlStr = "http://" + urlStr;
         }
@@ -825,6 +827,7 @@ public class UserProfileActivity extends BaseActivity {
         isVideoEnd = false;
         isLoadingMore = false;
         videoProgressBar.showLoading();
+        updateSpaceEmptyView();
         footerBar.hide();
 
         Log.d("UserProfile", "开始加载视频列表，mid=" + mid);
@@ -847,6 +850,7 @@ public class UserProfileActivity extends BaseActivity {
 
                             if (items == null || items.size() == 0) {
                                 videoEmptyView.setText(getString(R.string.user_has_no_videos));
+                                updateSpaceEmptyView();
                                 footerBar.hide();
                                 Log.d("UserProfile", "视频列表为空，显示空视图");
                                 return;
@@ -875,6 +879,7 @@ public class UserProfileActivity extends BaseActivity {
                                 footerBar.hide();
                                 Log.d("UserProfile", "无可添加的视频");
                             }
+                            updateSpaceEmptyView();
                         }
                     });
                 } catch (final Exception e) {
@@ -885,6 +890,7 @@ public class UserProfileActivity extends BaseActivity {
                             if (isDestroyed) return;
                             videoProgressBar.hide();
                             videoEmptyView.setText("加载失败: " + e.getMessage());
+                            updateSpaceEmptyView();
                             footerBar.hide();
                             Log.e("UserProfile", "UI 显示错误: " + e.getMessage());
                         }
@@ -989,6 +995,7 @@ public class UserProfileActivity extends BaseActivity {
         isLoadingArticles = false;
         mArticleLoaded = true;
         videoProgressBar.showLoading();
+        updateSpaceEmptyView();
         footerBar.hide();
 
         new Thread(new Runnable() {
@@ -1012,6 +1019,7 @@ public class UserProfileActivity extends BaseActivity {
                         if (fError != null) {
                             mArticleLoaded = false;
                             videoEmptyView.setText("加载失败: " + fError);
+                            updateSpaceEmptyView();
                             footerBar.hide();
                             return;
                         }
@@ -1027,6 +1035,7 @@ public class UserProfileActivity extends BaseActivity {
                             articlePage = 2;
                             footerBar.show();
                         }
+                        updateSpaceEmptyView();
                     }
                 });
             }
@@ -1096,6 +1105,7 @@ public class UserProfileActivity extends BaseActivity {
         dynamicList.clear();
         dynamicAdapter.notifyDataSetChanged();
         videoProgressBar.showLoading();
+        updateSpaceEmptyView();
         footerBar.hide();
 
         new Thread(new Runnable() {
@@ -1120,6 +1130,7 @@ public class UserProfileActivity extends BaseActivity {
                         if (fError != null) {
                             mDynamicLoaded = false;
                             videoEmptyView.setText("加载失败: " + fError);
+                            updateSpaceEmptyView();
                             footerBar.hide();
                             return;
                         }
@@ -1136,6 +1147,7 @@ public class UserProfileActivity extends BaseActivity {
                             isDynamicEnd = false;
                             footerBar.show();
                         }
+                        updateSpaceEmptyView();
                     }
                 });
             }
@@ -1264,6 +1276,7 @@ public class UserProfileActivity extends BaseActivity {
                             dynamicAdapter.notifyDataSetChanged();
                             if (dynamicList.size() == 0) {
                                 videoEmptyView.setText(getString(R.string.no_dynamics));
+                                updateSpaceEmptyView();
                                 footerBar.hide();
                             }
                             Toast.makeText(UserProfileActivity.this,
@@ -1365,8 +1378,7 @@ public class UserProfileActivity extends BaseActivity {
             holder.title.setText(item.title);
             holder.view.setText(item.view);
 
-            holder.cover.setImageResource(R.drawable.bili_default_image_tv_with_bg);
-            holder.cover.setTag(item.cover);
+            Object previousCover = holder.cover.getTag();
 
             if (item.cover != null && item.cover.length() > 0) {
                 String coverUrl = item.cover;
@@ -1375,6 +1387,7 @@ public class UserProfileActivity extends BaseActivity {
                 }
                 final String finalUrl = coverUrl;
                 final ImageView coverView = holder.cover;
+                coverView.setTag(finalUrl);
 
                 boolean alreadySet = false;
                 // 先查全局缓存（跨页面共享），命中则不再走私有/网络
@@ -1402,6 +1415,9 @@ public class UserProfileActivity extends BaseActivity {
 
                 // 命中缓存不再重新下载（原逻辑每 bind 都会重新下载）
                 if (!alreadySet) {
+                    if (!finalUrl.equals(previousCover) || coverView.getDrawable() == null) {
+                        coverView.setImageResource(R.drawable.bili_default_image_tv_with_bg);
+                    }
                     Boolean isLoading = loadingMap.get(position);
                     if (isLoading == null || !isLoading) {
                         final int currentPos = position;
@@ -1443,6 +1459,9 @@ public class UserProfileActivity extends BaseActivity {
                         }
                     }
                 }
+            } else if (previousCover != null || holder.cover.getDrawable() == null) {
+                holder.cover.setTag(null);
+                holder.cover.setImageResource(R.drawable.bili_default_image_tv_with_bg);
             }
 
             final int pos = position;

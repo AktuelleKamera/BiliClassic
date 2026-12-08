@@ -4,6 +4,7 @@ import android.os.Build;
 
 import java.io.BufferedReader;
 import java.io.FileReader;
+import java.util.regex.Pattern;
 
 public class DeviceUtils {
 
@@ -145,6 +146,11 @@ public class DeviceUtils {
         return CpuAbi.getCpuAbi2();
     }
 
+    public static boolean isArmeabi() {
+        String abi = CpuAbi.getCpuAbi();
+        return abi != null && "armeabi".equalsIgnoreCase(abi);
+    }
+
     public static boolean supportABI(String abi) {
         return CpuAbi.supportsAbi(abi);
     }
@@ -196,6 +202,22 @@ public class DeviceUtils {
         return arch == CpuAbi.Arch.ARM64 || arch == CpuAbi.Arch.X86
                 || arch == CpuAbi.Arch.X86_64 || arch == CpuAbi.Arch.MIPS
                 || arch == CpuAbi.Arch.MIPS64 || arch == CpuAbi.Arch.RISCV64;
+    }
+
+    private static Boolean sArmv6WithVfp;
+
+    public static synchronized boolean isArmv6WithVfp() {
+        if (sArmv6WithVfp == null) {
+            boolean supported = false;
+            if (CpuAbi.isLegacyArm() && CpuAbi.hasVfp()) {
+                String info = readCpuInfo();
+                supported = info != null && Pattern.compile(
+                        "^CPU architecture[ \\t]*:[ \\t]*6[A-Z]*[ \\t]*$",
+                        Pattern.MULTILINE | Pattern.CASE_INSENSITIVE).matcher(info).find();
+            }
+            sArmv6WithVfp = Boolean.valueOf(supported);
+        }
+        return sArmv6WithVfp.booleanValue();
     }
 
     public static boolean supportX86() {
