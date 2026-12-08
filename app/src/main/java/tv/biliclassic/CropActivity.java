@@ -11,8 +11,8 @@ import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.Toast;
 
-import java.io.FileOutputStream;
-import java.io.InputStream;
+import java.io.File;
+import tv.biliclassic.util.ImageLoader;
 
 import tv.biliclassic.widget.CropImageView;
 
@@ -96,24 +96,27 @@ public class CropActivity extends BaseActivity {
             @Override
             public void run() {
                 Bitmap bitmap = null;
+                File file = ImageLoader.copyVerifiedContent(CropActivity.this, Uri.parse(uriStr));
                 try {
-                    Uri uri = Uri.parse(uriStr);
-                    InputStream is = getContentResolver().openInputStream(uri);
-                    BitmapFactory.Options o = new BitmapFactory.Options();
-                    o.inJustDecodeBounds = true;
-                    BitmapFactory.decodeStream(is, null, o);
-                    is.close();
-                    int sample = 1;
-                    while (o.outWidth / sample > maxW || o.outHeight / sample > maxH) {
-                        sample <<= 1;
+                    if (file != null) {
+                        BitmapFactory.Options options = new BitmapFactory.Options();
+                        options.inJustDecodeBounds = true;
+                        String path = file.getAbsolutePath();
+                        BitmapFactory.decodeFile(path, options);
+                        if (options.outWidth > 0 && options.outHeight > 0) {
+                            int sample = 1;
+                            while (options.outWidth / sample > maxW || options.outHeight / sample > maxH) {
+                                sample <<= 1;
+                            }
+                            options.inJustDecodeBounds = false;
+                            options.inSampleSize = sample;
+                            bitmap = BitmapFactory.decodeFile(path, options);
+                        }
                     }
-                    BitmapFactory.Options o2 = new BitmapFactory.Options();
-                    o2.inSampleSize = sample;
-                    is = getContentResolver().openInputStream(uri);
-                    bitmap = BitmapFactory.decodeStream(is, null, o2);
-                    is.close();
-                } catch (Exception e) {
-                    bitmap = null;
+                } catch (Exception ignored) {
+                } catch (OutOfMemoryError ignored) {
+                } finally {
+                    if (file != null) file.delete();
                 }
                 final Bitmap b = bitmap;
                 runOnUiThread(new Runnable() {
@@ -145,15 +148,7 @@ public class CropActivity extends BaseActivity {
         new Thread(new Runnable() {
             @Override
             public void run() {
-                boolean ok = false;
-                try {
-                    FileOutputStream fos = new FileOutputStream(outputPath);
-                    out.compress(Bitmap.CompressFormat.JPEG, 92, fos);
-                    fos.close();
-                    ok = true;
-                } catch (Exception e) {
-                    ok = false;
-                }
+                boolean ok = ImageLoader.saveJpeg(out, new File(outputPath), 92);
                 out.recycle();
                 final boolean fok = ok;
                 runOnUiThread(new Runnable() {

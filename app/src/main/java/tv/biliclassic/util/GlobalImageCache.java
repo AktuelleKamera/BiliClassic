@@ -180,8 +180,11 @@ public class GlobalImageCache {
      * @param minScale     最小采样率（Android 2.x 上更保守）
      */
     public static android.graphics.Bitmap decodeFileSafely(java.io.File file, int targetWidth, int targetHeight, int minScale) {
-        if (file == null || !file.exists() || file.length() == 0) return null;
+        if (!CompleteImageFile.check(file)) return null;
+        return decodeVerifiedFile(file, targetWidth, targetHeight, minScale);
+    }
 
+    static Bitmap decodeVerifiedFile(java.io.File file, int targetWidth, int targetHeight, int minScale) {
         android.graphics.BitmapFactory.Options bounds = new android.graphics.BitmapFactory.Options();
         bounds.inJustDecodeBounds = true;
         try {

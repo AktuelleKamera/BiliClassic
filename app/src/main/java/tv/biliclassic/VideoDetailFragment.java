@@ -18,7 +18,6 @@ package tv.biliclassic;
 
 import android.content.Intent;
 import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
 import android.graphics.Paint;
 import android.os.Build;
 import android.os.Bundle;
@@ -35,9 +34,8 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import java.io.InputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
+import java.io.File;
+import java.security.MessageDigest;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -54,13 +52,14 @@ import tv.biliclassic.model.VideoPart;
 import tv.biliclassic.model.UserInfo;
 import tv.biliclassic.player.PlayerAnimActivity;
 import tv.biliclassic.player.PlayerIntentFactory;
+import tv.biliclassic.util.ImageFileTransfer;
+import tv.biliclassic.util.ImageLoader;
 import tv.biliclassic.util.FileProviderCompat;
 import tv.biliclassic.util.GlobalImageCache;
 import tv.biliclassic.util.PermissionUtil;
 import tv.biliclassic.player.BiliPlayerActivity;
 
 import tv.biliclassic.util.SdkHelper;
-import tv.biliclassic.util.NetWorkUtil;
 public class VideoDetailFragment extends Fragment {
 
     public static class VideoPage {
@@ -93,6 +92,7 @@ public class VideoDetailFragment extends Fragment {
     private int mSyncResumePosition = 0;
     private boolean mAutoPlay = false;
     private boolean mAutoPlayConsumed = false;
+    private boolean mBenchmarkPreroll = false;
 
     // 防连点
     private boolean isPlayButtonClicked = false;
@@ -102,6 +102,7 @@ public class VideoDetailFragment extends Fragment {
     // Android 2.x 上 setImageResource 每次可能重新解码资源图，缓存默认 Drawable 实例复用
     private static android.graphics.drawable.Drawable sDefaultCoverDrawable;
     private String mCoverUrl;
+    private int mCoverRequest;
 
     private void setDefaultCover(ImageView iv) {
         if (iv == null) return;
@@ -158,8 +159,9 @@ public class VideoDetailFragment extends Fragment {
             bvid = args.getString("bvid");
             mOfflineMode = args.getBoolean("offline_mode", false);
             mStartPart = args.getInt("start_part", 0);
-        mSyncResumePosition = args.getInt("resume_position", 0);
+            mSyncResumePosition = args.getInt("resume_position", 0);
             mAutoPlay = args.getBoolean("autoplay", false);
+            mBenchmarkPreroll = args.getBoolean("bili_bench_preroll", false);
         }
 
         partAdapter = new VideoPartAdapter(getActivity(), partList);
@@ -240,6 +242,7 @@ public class VideoDetailFragment extends Fragment {
     }
 
     public void clearImages() {
+        ++mCoverRequest;
         if (ivCover != null) {
             try {
                 ivCover.setImageBitmap(null);
@@ -726,7 +729,10 @@ public class VideoDetailFragment extends Fragment {
             return;
         }
 
-        int screenWidth = getResources().getDisplayMetrics().widthPixels;
+        // 可用宽度必须扣除 tags_container 自身左右 padding（XML 里各 10dp），
+        // 否则每行会多塞 20dp 内容，最后一个标签溢出后被挤压竖排。
+        int containerPadding = tagsContainer.getPaddingLeft() + tagsContainer.getPaddingRight();
+        int rowMaxWidth = getResources().getDisplayMetrics().widthPixels - containerPadding;
         int usedWidth = 0;
         LinearLayout currentRow = null;
 
@@ -742,7 +748,13 @@ public class VideoDetailFragment extends Fragment {
             // 用 Paint.measureText 估算宽度（远快于 TextView.measure 的完整测量 pass，1.6 上 CJK 测量慢）
             float textWidth = tagView.getPaint().measureText(tagText);
             int tagWidth = (int) (textWidth + tagView.getPaddingLeft() + tagView.getPaddingRight() + 0.5f);
-            if (currentRow == null || usedWidth + tagWidth > screenWidth - 20) {
+            if (tagWidth > rowMaxWidth) {
+                // 单个标签超行宽：独占一行并截尾加省略号，避免撑破换行逻辑
+                tagView.setText(ellipsizeTag(tagText, tagView.getPaint(), rowMaxWidth
+                        - tagView.getPaddingLeft() - tagView.getPaddingRight()));
+                tagWidth = rowMaxWidth;
+            }
+            if (currentRow == null || usedWidth + tagWidth > rowMaxWidth) {
                 currentRow = new LinearLayout(getActivity());
                 currentRow.setOrientation(LinearLayout.HORIZONTAL);
                 currentRow.setLayoutParams(new LinearLayout.LayoutParams(
@@ -754,6 +766,19 @@ public class VideoDetailFragment extends Fragment {
             currentRow.addView(tagView);
             usedWidth += tagWidth;
         }
+    }
+
+    /** 把超宽标签文本截断到 maxWidth 内（含省略号），Paint.measureText 保证不超 */
+    private static String ellipsizeTag(String text, Paint paint, int maxWidth) {
+        if (text == null || text.length() == 0) return text;
+        String ellipsis = "...";
+        float ellipsisWidth = paint.measureText(ellipsis);
+        for (int end = text.length(); end > 0; end--) {
+            if (paint.measureText(text, 0, end) + ellipsisWidth <= maxWidth) {
+                return text.substring(0, end) + ellipsis;
+            }
+        }
+        return ellipsis;
     }
 
     private void displayVideoInfo() {
@@ -869,9 +894,11 @@ public class VideoDetailFragment extends Fragment {
     }
 
     private void loadCoverImage(String url) {
-        if (!isAdded() || getActivity() == null) return;
+        if (!isAdded() || getActivity() == null || ivCover == null) return;
+        final int request = ++mCoverRequest;
         if (url == null || url.length() == 0) {
             mCoverUrl = null;
+            setDefaultCover(ivCover);
             return;
         }
         if (url.startsWith("https://")) {
@@ -879,38 +906,41 @@ public class VideoDetailFragment extends Fragment {
         }
         final String finalUrl = url;
         mCoverUrl = finalUrl;
+        final boolean preferWebp = ImageLoader.isWebpPreferred();
+        final String variant = ImageLoader.imageVariantKey(finalUrl, preferWebp);
+        final String cacheKey = "vd3:" + variant;
+        final File cacheDir = getActivity().getCacheDir();
 
-        // 内存缓存命中：直接显示，不再重新下载解码
-        Bitmap cached = GlobalImageCache.getInstance().get(finalUrl);
+        // List thumbnails may have been decoded from incomplete responses.
+        // Only this verified cover path writes to the detail-page cache key.
+        Bitmap cached = GlobalImageCache.getInstance().get(cacheKey);
         if (cached != null && !cached.isRecycled()) {
             ivCover.setImageBitmap(cached);
             return;
         }
+        setDefaultCover(ivCover);
 
         new Thread(new Runnable() {
             @Override
             public void run() {
-                // 磁盘缓存：同一封面不重复下载（文件按 URL hash 存于 cacheDir）
-                final java.io.File diskFile = new java.io.File(getActivity().getCacheDir(), "vd2_" + finalUrl.hashCode() + ".jpg");
+                File diskFile = coverCacheFile(cacheDir, variant);
                 Bitmap bitmap = null;
-                if (diskFile.exists() && isCompleteImageFile(diskFile)) {
+                if (diskFile != null && diskFile.exists()) {
                     bitmap = GlobalImageCache.decodeFileSafely(diskFile, 200, 150, 1);
                 }
                 if (bitmap == null || bitmap.isRecycled()) {
-                    bitmap = downloadCover(finalUrl, diskFile);
+                    bitmap = downloadCover(finalUrl, cacheDir, diskFile, preferWebp);
                 }
                 if (bitmap == null || bitmap.isRecycled()) return;
 
-                GlobalImageCache.getInstance().put(finalUrl, bitmap);
+                GlobalImageCache.getInstance().put(cacheKey, bitmap);
                 final Bitmap resultBitmap = bitmap;
                 runUi(new Runnable() {
                     @Override
                     public void run() {
-                        if (!isAdded() || getActivity() == null) return;
-                        if (resultBitmap != null && !resultBitmap.isRecycled()) {
+                        if (!isAdded() || ivCover == null || request != mCoverRequest) return;
+                        if (!resultBitmap.isRecycled()) {
                             ivCover.setImageBitmap(resultBitmap);
-                        } else {
-                            setDefaultCover(ivCover);
                         }
                     }
                 });
@@ -945,87 +975,39 @@ public class VideoDetailFragment extends Fragment {
         startActivity(intent);
     }
 
-    private Bitmap downloadCover(String urlStr, java.io.File diskFile) {
-        java.io.File tempFile = null;
+    private static File coverCacheFile(File cacheDir, String url) {
         try {
-            tempFile = java.io.File.createTempFile("vd2_", ".tmp", getActivity().getCacheDir());
-            if (!NetWorkUtil.downloadToFile(urlStr, tempFile)) {
-                return null;
+            byte[] digest = MessageDigest.getInstance("MD5").digest(url.getBytes("UTF-8"));
+            StringBuilder name = new StringBuilder("vd3_");
+            for (byte value : digest) {
+                name.append(Character.forDigit((value >> 4) & 15, 16));
+                name.append(Character.forDigit(value & 15, 16));
             }
-            if (!tempFile.exists() || tempFile.length() == 0
-                    || !isCompleteImageFile(tempFile)) {
-                return null;
-            }
-
-            Bitmap bitmap = GlobalImageCache.decodeFileSafely(tempFile, 200, 150, 1);
-            if (bitmap == null || bitmap.isRecycled()) {
-                return null;
-            }
-
-            if (diskFile != null) {
-                if (diskFile.exists()) diskFile.delete();
-                if (tempFile.renameTo(diskFile)) tempFile = null;
-            }
-            return bitmap;
+            return new File(cacheDir, name.append(".img").toString());
         } catch (Exception e) {
             return null;
-        } finally {
-            if (tempFile != null && tempFile.exists()) tempFile.delete();
         }
     }
 
-    private static boolean isCompleteImageFile(java.io.File file) {
-        if (file == null || !file.exists() || file.length() < 12) return false;
-        java.io.RandomAccessFile raf = null;
-        try {
-            raf = new java.io.RandomAccessFile(file, "r");
-            byte[] head = new byte[12];
-            raf.readFully(head);
+    private static Bitmap downloadCover(String url, File cacheDir, File diskFile, boolean preferWebp) {
+        for (int attempt = 0; attempt < 2; attempt++) {
+            File tempFile = ImageLoader.downloadVerifiedFile(url, cacheDir, 12000,
+                    ImageFileTransfer.MAX_IMAGE_BYTES, preferWebp);
+            if (tempFile == null) continue;
+            try {
+                Bitmap bitmap = GlobalImageCache.decodeFileSafely(tempFile, 200, 150, 1);
+                if (bitmap == null || bitmap.isRecycled()) return null;
 
-            if (head[0] == (byte) 0x89 && head[1] == (byte) 0x50
-                    && head[2] == (byte) 0x4E && head[3] == (byte) 0x47) {
-                raf.seek(file.length() - 12);
-                byte[] tail = new byte[12];
-                raf.readFully(tail);
-                return tail[4] == (byte) 'I' && tail[5] == (byte) 'E'
-                        && tail[6] == (byte) 'N' && tail[7] == (byte) 'D';
-            }
-
-            if (head[0] == (byte) 0xFF && head[1] == (byte) 0xD8) {
-                int n = (int) Math.min(32L, file.length());
-                raf.seek(file.length() - n);
-                byte[] tail = new byte[n];
-                raf.readFully(tail);
-                for (int i = 0; i + 1 < n; i++) {
-                    if (tail[i] == (byte) 0xFF && tail[i + 1] == (byte) 0xD9) {
-                        return true;
-                    }
-                }
-                return false;
-            }
-
-            if (head[0] == (byte) 'G' && head[1] == (byte) 'I'
-                    && head[2] == (byte) 'F' && head[3] == (byte) '8') {
-                raf.seek(file.length() - 1);
-                return raf.read() == 0x3B;
-            }
-
-            if (head[0] == (byte) 'R' && head[1] == (byte) 'I'
-                    && head[2] == (byte) 'F' && head[3] == (byte) 'F'
-                    && head[8] == (byte) 'W' && head[9] == (byte) 'E'
-                    && head[10] == (byte) 'B' && head[11] == (byte) 'P') {
-                long size = (head[4] & 0xFFL) | ((head[5] & 0xFFL) << 8)
-                        | ((head[6] & 0xFFL) << 16) | ((head[7] & 0xFFL) << 24);
-                return size + 8 <= file.length();
-            }
-            return true;
-        } catch (Throwable t) {
-            return false;
-        } finally {
-            if (raf != null) {
-                try { raf.close(); } catch (Throwable ignored) {}
+                // Publish only after validation and decode, without removing an existing good entry.
+                if (diskFile != null && tempFile.renameTo(diskFile)) tempFile = null;
+                return bitmap;
+            } catch (Exception e) {
+                return null;
+            } finally {
+                if (tempFile != null) tempFile.delete();
             }
         }
+        return null;
     }
 
     private void playVideo() {
@@ -1284,20 +1266,26 @@ public class VideoDetailFragment extends Fragment {
         // 检查播放器偏好：非内置/自动 → 用外部播放器
         int pref = SettingsActivity.getPlayerPreference();
         if (pref != 8) {
-            android.net.Uri uri = SdkHelper.getSdkInt() >= 24
-                    ? FileProviderCompat.getUriForFile(getActivity(), videoFile)
-                    : android.net.Uri.fromFile(videoFile);
-            Intent extIntent = new Intent(Intent.ACTION_VIEW);
-            extIntent.setDataAndType(uri, "video/mp4");
-            if (SdkHelper.getSdkInt() >= 24) {
-                extIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            }
             String pkg = SettingsActivity.getPlayerPackageName();
-            if (pkg != null) {
-                try { Intent.class.getMethod("setPackage", String.class).invoke(extIntent, pkg); } catch (Exception ignored) {}
-                // 直接尝试启动；queryIntentActivities 对 FileProvider content URI 会因权限过滤误判 0，
-                // 导致装了播放器也被降级。改为 try-catch。
+            Intent extIntent;
+            if (tv.biliclassic.player.ExternalPlayerExtras.isRetro(pkg)) {
+                extIntent = tv.biliclassic.player.ExternalPlayerExtras.newRetroIntent();
+            } else {
+                android.net.Uri uri = SdkHelper.getSdkInt() >= 24
+                        ? FileProviderCompat.getUriForFile(getActivity(), videoFile)
+                        : android.net.Uri.fromFile(videoFile);
+                extIntent = new Intent(Intent.ACTION_VIEW);
+                extIntent.setDataAndType(uri, "video/mp4");
+                if (SdkHelper.getSdkInt() >= 24) {
+                    extIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                }
+                if (pkg != null) {
+                    try { Intent.class.getMethod("setPackage", String.class).invoke(extIntent, pkg); } catch (Exception ignored) {}
+                    // 直接尝试启动；queryIntentActivities 对 FileProvider content URI 会因权限过滤误判 0，
+                    // 导致装了播放器也被降级。改为 try-catch。
+                }
             }
+            extIntent.putExtra("path", videoFile.getAbsolutePath());
             try {
                 if (getActivity() instanceof VideoDetailActivity) {
                     ((VideoDetailActivity) getActivity()).setPausingForTransient(true);
@@ -1348,6 +1336,9 @@ public class VideoDetailFragment extends Fragment {
                         ? videoInfo.staff.get(0).name : null,
                 onlineMode);
         putQualityExtras(intent, playerData);
+        if (mBenchmarkPreroll) {
+            intent.putExtra("bili_bench_preroll", true);
+        }
         return intent;
     }
 

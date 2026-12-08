@@ -65,6 +65,7 @@ public class SharedPreferencesUtil {
     public static final String cover_play_enabled = "cover_play_enabled";
     public static final String tutorial_version = "tutorial_version";
     public static final String IMAGE_LOAD_THREADS = "image_load_threads";
+    public static final String PREFER_WEBP_IMAGES = "prefer_webp_images";
     public static final String RECOMMEND_COLUMNS = "recommend_columns";
     public static final String PLAYER_PREFERENCE = "player_preference";
     public static final String KEEP_BACKGROUND = "player_background_audio";
@@ -78,6 +79,7 @@ public class SharedPreferencesUtil {
     public static final String PRIVACY_MODE = "privacy_mode";
     public static final String INCOGNITO_MODE = "incognito_mode";
     public static final String ENABLE_GESTURE = "player_enable_gesture";
+public static final String HAPTIC_FEEDBACK = "player_haptic_feedback"; // 触感反馈开关，默认开
     public static final String COMMENT_SWIPE_ENABLE = "player_comment_swipe";
     public static final String DOWNLOAD_FORMAT = "download_format"; // "mp4" 或 "original"
     public static final String DIALOG_STYLE = "dialog_style";

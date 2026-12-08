@@ -17,20 +17,17 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.File;
-import java.io.FileOutputStream;
-import java.io.InputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
 import java.util.ArrayList;
 
 import tv.biliclassic.util.FileProviderCompat;
 import tv.biliclassic.util.GlobalImageCache;
+import tv.biliclassic.util.ImageFileTransfer;
+import tv.biliclassic.util.ImageLoader;
 import tv.biliclassic.util.PermissionUtil;
 import tv.biliclassic.widget.PhotoView;
 import tv.biliclassic.widget.PhotoViewPager;
 
 import tv.biliclassic.util.SdkHelper;
-import tv.biliclassic.util.NetWorkUtil;
 public class ImageViewerActivity extends BaseActivity {
 
     private static final boolean IS_MODERN_DEVICE;
@@ -178,8 +175,7 @@ public class ImageViewerActivity extends BaseActivity {
             @Override
             public void run() {
                 if (isDestroyed) return;
-                String imageUrl = normalizeImageUrl(url);
-                final Bitmap bitmap = downloadImage(imageUrl);
+                final Bitmap bitmap = downloadImage(url, false);
                 if (bitmap != null && !bitmap.isRecycled()) {
                     GlobalImageCache.getInstance().put(cacheKey, bitmap);
                     runOnUiThread(new Runnable() {
@@ -264,60 +260,7 @@ public class ImageViewerActivity extends BaseActivity {
     }
 
     private Bitmap downloadOriginalImage(String urlStr) {
-        HttpURLConnection conn = null;
-        InputStream is = null;
-        try {
-            urlStr = normalizeImageUrl(urlStr);
-
-            URL url = new URL(urlStr);
-            conn = (HttpURLConnection) url.openConnection();
-            conn.setConnectTimeout(15000);
-            conn.setReadTimeout(15000);
-            conn.setRequestProperty("User-Agent", NetWorkUtil.USER_AGENT_WEB);
-            conn.connect();
-
-            is = conn.getInputStream();
-
-            BitmapFactory.Options opts = new BitmapFactory.Options();
-            opts.inJustDecodeBounds = true;
-            BitmapFactory.decodeStream(is, null, opts);
-            is.close();
-
-            int sampleSize = 1;
-            int maxDimension = Math.max(opts.outWidth, opts.outHeight);
-            if (maxDimension > 4000) {
-                sampleSize = 2;
-            }
-            if (maxDimension > 8000) {
-                sampleSize = 4;
-            }
-
-            conn.disconnect();
-            conn = (HttpURLConnection) url.openConnection();
-            conn.setConnectTimeout(15000);
-            conn.setReadTimeout(15000);
-            conn.setRequestProperty("User-Agent", NetWorkUtil.USER_AGENT_WEB);
-            conn.connect();
-            is = conn.getInputStream();
-
-            opts.inJustDecodeBounds = false;
-            opts.inSampleSize = sampleSize;
-            opts.inPreferredConfig = Bitmap.Config.RGB_565;
-            return BitmapFactory.decodeStream(is, null, opts);
-        } catch (OutOfMemoryError e) {
-            System.gc();
-            return null;
-        } catch (Exception e) {
-            e.printStackTrace();
-            return null;
-        } finally {
-            try {
-                if (is != null) is.close();
-            } catch (Exception e) {}
-            if (conn != null) {
-                conn.disconnect();
-            }
-        }
+        return downloadImage(urlStr, true);
     }
 
     private File saveBitmapToFile(Bitmap bitmap, String fileName) throws Exception {
@@ -338,10 +281,7 @@ public class ImageViewerActivity extends BaseActivity {
                 }
                 if (picturesDir.exists() && picturesDir.canWrite()) {
                     File externalFile = new File(picturesDir, fileName);
-                    FileOutputStream fos = new FileOutputStream(externalFile);
-                    bitmap.compress(Bitmap.CompressFormat.JPEG, 90, fos);
-                    fos.close();
-                    targetFile = externalFile;
+                    if (ImageLoader.saveJpeg(bitmap, externalFile, 90)) targetFile = externalFile;
                 }
             }
         } catch (Exception e) {
@@ -353,10 +293,7 @@ public class ImageViewerActivity extends BaseActivity {
                 internalDir.mkdirs();
             }
             File internalFile = new File(internalDir, fileName);
-            FileOutputStream fos = new FileOutputStream(internalFile);
-            bitmap.compress(Bitmap.CompressFormat.JPEG, 90, fos);
-            fos.close();
-            targetFile = internalFile;
+            if (ImageLoader.saveJpeg(bitmap, internalFile, 90)) targetFile = internalFile;
         }
 
         return targetFile;
@@ -374,87 +311,38 @@ public class ImageViewerActivity extends BaseActivity {
         }
     }
 
-    private Bitmap downloadImage(String urlStr) {
-        HttpURLConnection conn = null;
-        InputStream is = null;
+    private Bitmap downloadImage(String urlStr, boolean original) {
+        String address = normalizeImageUrl(urlStr);
+        if (address == null || address.length() == 0) return null;
+        File file = ImageLoader.downloadVerifiedFile(address, getCacheDir(), 15000, ImageFileTransfer.MAX_IMAGE_BYTES);
+        if (file == null) file = ImageLoader.downloadVerifiedFile(address, getCacheDir(), 15000,
+                ImageFileTransfer.MAX_IMAGE_BYTES);
+        if (file == null) return null;
         try {
-            urlStr = normalizeImageUrl(urlStr);
-
-            URL url = new URL(urlStr);
-            conn = (HttpURLConnection) url.openConnection();
-            conn.setConnectTimeout(15000);
-            conn.setReadTimeout(15000);
-            conn.setRequestProperty("User-Agent", NetWorkUtil.USER_AGENT_WEB);
-            conn.connect();
-
-            is = conn.getInputStream();
-
             BitmapFactory.Options opts = new BitmapFactory.Options();
             opts.inJustDecodeBounds = true;
-            BitmapFactory.decodeStream(is, null, opts);
-            is.close();
-
-            int sampleSize;
-
-            if (IS_MODERN_DEVICE) {
-                sampleSize = 1;
-            } else {
-                sampleSize = 4;
-                int maxDimension = Math.max(opts.outWidth, opts.outHeight);
-                if (maxDimension > 2000) {
-                    sampleSize = 4;
-                }
-                if (maxDimension > 3000) {
-                    sampleSize = 6;
-                }
-                if (maxDimension > 4000) {
-                    sampleSize = 8;
-                }
-                if (maxDimension > 6000) {
-                    sampleSize = 12;
-                }
-            }
-
-            conn.disconnect();
-            conn = (HttpURLConnection) url.openConnection();
-            conn.setConnectTimeout(15000);
-            conn.setReadTimeout(15000);
-            conn.setRequestProperty("User-Agent", NetWorkUtil.USER_AGENT_WEB);
-            conn.connect();
-            is = conn.getInputStream();
-
+            String path = file.getAbsolutePath();
+            BitmapFactory.decodeFile(path, opts);
+            if (opts.outWidth <= 0 || opts.outHeight <= 0) return null;
+            int maxDimension = Math.max(opts.outWidth, opts.outHeight);
+            int sampleSize = original ? (maxDimension > 8000 ? 4 : maxDimension > 4000 ? 2 : 1)
+                    : IS_MODERN_DEVICE ? 1 : maxDimension > 6000 ? 12 : maxDimension > 4000 ? 8
+                    : maxDimension > 3000 ? 6 : 4;
             opts.inJustDecodeBounds = false;
             opts.inSampleSize = sampleSize;
             opts.inPreferredConfig = Bitmap.Config.RGB_565;
-
-            return BitmapFactory.decodeStream(is, null, opts);
-        } catch (OutOfMemoryError e) {
-            System.gc();
             try {
-                if (conn != null) conn.disconnect();
-                conn = (HttpURLConnection) new URL(urlStr).openConnection();
-                conn.setConnectTimeout(15000);
-                conn.setReadTimeout(15000);
-                conn.setRequestProperty("User-Agent", NetWorkUtil.USER_AGENT_WEB);
-                conn.connect();
-                is = conn.getInputStream();
-                BitmapFactory.Options optsRetry = new BitmapFactory.Options();
-                optsRetry.inSampleSize = 8;
-                optsRetry.inPreferredConfig = Bitmap.Config.RGB_565;
-                return BitmapFactory.decodeStream(is, null, optsRetry);
-            } catch (Exception ex) {
-                return null;
+                return BitmapFactory.decodeFile(path, opts);
+            } catch (OutOfMemoryError e) {
+                opts.inSampleSize = Math.max(8, sampleSize * 2);
+                try { return BitmapFactory.decodeFile(path, opts); }
+                catch (OutOfMemoryError ignored) { return null; }
             }
         } catch (Exception e) {
             e.printStackTrace();
             return null;
         } finally {
-            try {
-                if (is != null) is.close();
-            } catch (Exception e) {}
-            if (conn != null) {
-                conn.disconnect();
-            }
+            file.delete();
         }
     }
 
