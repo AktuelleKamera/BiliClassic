@@ -45,10 +45,10 @@
 - 自选清朝格式转码播放
 - Metro/Classic主题切换
 - 更换你喜欢的不明背景图片
-- 8K30/4K120 HDR DASH音视频播放（仅支持IJK播放器）
+- 8K30/4K120 HDR DASH音视频播放
 - 视频播放（内置播放器 / MX Player / VLC / MoboPlayer / QQ影音等）
 - 弹幕引擎切换（完整版DanmakuFlameMaster / BT-5简易版）
-- 弹幕渲染方式切换（View / SurfaceView / TextureView）
+- 弹幕渲染方式切换（View / SurfaceView / TextureView / OpenGL ES 2 / OpenGL ES 3）
 - 发布评论和弹幕
 - 内置解码方式选择（系统硬解 / IJK软解 / IJK硬解）
 - 检查更新（多分支版本管理）
@@ -59,12 +59,13 @@
 ## 怎么做的？
 
 - 目前使用Android Studio 2.3.2，其实只是用顺手了（笑）
-- Java层代码使用Java 7实现，编译原生代码是用的NDK r10e
+- Gradle版本在0.5.3之前为3.3，目前使用的是Gradle 4.6
+- Java层代码使用Java 7实现，编译原生代码是用的NDK r30配合NDK r10e头文件的混合工具链
 - 最低支持API 1 (Android 1.0)，目标API为29
-- 二维码生成过去使用的是魔改的SwetakeQRCode，现在采用zxing 3.3.3
+- 二维码生成过去使用的是魔改的SwetakeQRCode，现在采用ZXing 3.3.3
 - 参考bilibili-api-collect和PiliPlus实现数据获取
 - 使用经深度魔改的IJKPlayer，支持DASH与安卓1.0
-- DanmakuFlameMaster也是经过修改的呢
+- 经过修改的DanmakuFlameMaster库
 - 独家魔改support-v4库，支持安卓1.0
 
 ## 弹幕引擎
@@ -73,10 +74,13 @@
 
 | 特性 | 完整版 (DanmakuFlameMaster) | 简易版 (BitmapText-5) |
 |------|---------------------------|------------|
-| 渲染方式 | `SurfaceView` / `TextureView` / `View`，`Canvas.drawText` 实时绘制 | `SurfaceView` / `TextureView` / `View`，`Canvas.drawBitmap` 预渲染 |
+| 渲染方式 | `View` / `SurfaceView` / `TextureView`（`Canvas.drawText` 实时绘制）；可选 `OpenGL ES 2` / `OpenGL ES 3` 批量提交文字缓存 | `View` / `SurfaceView`（`Canvas.drawBitmap` 预渲染）；可选 `OpenGL ES 2` / `OpenGL ES 3`，或在旧ARM软解下与视频后缓冲共享绘制 |
+| GLES要求 | ES2需API 12+（TextureView宿主需API 14+且窗口硬件加速），ES3需API 18+ | ES2需API 8+（共享路径），ES3需API 18+ |
+| 失败回退 | ES3 → ES2 → Canvas | ES3 → ES2 → Canvas；共享路径探测失败则退回独立叠加层 |
 | 弹幕样式 | 描边 / 阴影 / 投影 | 纯色填充 |
 | 碰撞检测 | 有（O(n²) 行布局） | 无（8行轮转） |
-| 渲染帧率 | 25-60fps | 20fps |
+| 渲染帧率 | 25-60fps | 20fps（GLES下按视频时间戳提交，节拍不变） |
+| GLES批处理 | 每批最多8张纹理/64个矩形，会上传DFM文字缓存，未命中时临时栅格化 | 每批最多8张纹理/64个矩形；共享路径每视频时间戳最多上传一张滚动贴图 |
 | Bitmap缓存 | ~16MB LRU池 (ARGB_8888) | 2MB去重池 (ARGB_4444) |
 | Native依赖 | 有（ndkbitmap.so） | 无 |
 | 推荐设备 | armeabi-v7a及以上 | armeabi |
@@ -85,12 +89,14 @@
 
 | 视频渲染方式 | 可选弹幕宿主（默认加粗） | 说明 |
 |------|------|------|
-| TextureView | **View** / TextureView | Surface弹幕会把TextureView视频一起干死，故不提供 |
-| SurfaceView | **SurfaceView** / View | 硬件overlay，Android 2等清朝设备最推荐；Texture组合未测试，暂不提供 |
+| TextureView | **View** / TextureView / OpenGL ES（自动）/ 2 / 3 | Surface弹幕会把TextureView视频一起干死，故不提供 |
+| SurfaceView | **SurfaceView** / View / OpenGL ES（自动）/ 2 / 3 | 硬件overlay，Android 2等清朝设备最推荐；Texture组合未测试，暂不提供 |
 
-BT-5弹幕引擎为本项目原创，为armeabi设备设计。通过预渲染Bitmap、同文案去重、低帧率轮询和后台线程，尝试在软解下将弹幕渲染不要干爆armeabi的CPU。
+OpenGL ES选项在API 12+才会出现（简易版为API 8+），ES3需API 18+；EGL或驱动初始化失败时会自动回退到同级ES2，再到Canvas。
 
-然而我还是推荐你用DanmakuFlameMaster，因为问题实在太多了，而且本来安卓1.0也是可以用这个爆改过的DFM呢~
+BT-5弹幕引擎为本项目原创，为armeabi设备设计。通过预渲染Bitmap、同文案去重、OpenGL ES渲染、低帧率轮询和后台线程等设计，尝试在软解下让弹幕渲染不会干爆armeabi的CPU。
+
+然而如果不是armeabi设备软解的情况下，我还是推荐你用DanmakuFlameMaster，因为问题实在太多了，而且本来安卓1.0也是可以用这个爆改过的DFM呢~
 
 ### (BT-5-IS快速坦克)
 <img width="847" height="514" alt="07n9mbv7f7541" src="https://github.com/user-attachments/assets/d820526d-bdb6-4a41-84b4-c5fe05e3b5c3" />
@@ -181,7 +187,7 @@ BT-5弹幕引擎为本项目原创，为armeabi设备设计。通过预渲染Bit
 - 处理器: ARMv7-A 及以上
 - 物理内存: 512 MB
 
-### 各平台最低推荐处理器 (建议 ARMv7-A 及以上)
+### 各平台最低推荐处理器 (主要建议ARMv7-A及以上)
 
 手机平台
 - 高通 MSM7227A — 1GHz Cortex-A5单核
@@ -235,8 +241,9 @@ BT-5弹幕引擎为本项目原创，为armeabi设备设计。通过预渲染Bit
 - AndResGuard
 - DanmakuFlameMaster
 - IJKPlayer
-- ZXing
+- NicoLegacy
 - WolfSSL
+- ZXing
 
 感谢所有愿意在现在还在折腾老设备的各位们，你们的反馈让这个项目越来越好的说~
 
