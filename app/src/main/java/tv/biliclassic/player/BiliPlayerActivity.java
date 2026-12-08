@@ -49,8 +49,6 @@ import android.widget.Toast;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
-import java.io.InputStream;
-import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -78,6 +76,7 @@ import tv.biliclassic.player.danmaku.DanmakuManager;
 import tv.biliclassic.subsettings.DecoderSettingsActivity;
 import tv.biliclassic.util.CookieGenerator;
 import tv.biliclassic.util.NetWorkUtil;
+import tv.biliclassic.util.ImageLoader;
 import tv.biliclassic.util.SharedPreferencesUtil;
 import tv.biliclassic.widget.MarqueeTextView;
 import tv.biliclassic.widget.RadioGridGroup;
@@ -126,8 +125,10 @@ public class BiliPlayerActivity extends Activity implements
     private static final int MSG_HIDE_CONTROLS = 1;
     private static final int MSG_UPDATE_PROGRESS = 2;
     private static final int MSG_UPDATE_TIME = 3;
+    private static final int MSG_UPDATE_SUBTITLE = 4;
     private static final int CONTROL_HIDE_DELAY = 5000;
     private static final int PROGRESS_UPDATE_INTERVAL = 500;
+    private long mLastPlaybackStatsTime;
     private static final int TIME_UPDATE_INTERVAL = 30000;
     // 凉腕播放器返回播放进度（测试用）
     private static final int REQ_LIANGWAN_PROGRESS = 0x5A11;
@@ -165,6 +166,7 @@ public class BiliPlayerActivity extends Activity implements
     private FrameLayout mResetScaleContainer;
     private Surface mVideoSurface;
     private int mRendererType = RENDERER_SURFACEVIEW;
+    private File mOfflineDanmakuFile;
     private IMediaPlayer mediaPlayer;
     private AndroidMediaPlayer splitAudioPlayer;
     private boolean splitAudioEnabled;
@@ -199,6 +201,12 @@ public class BiliPlayerActivity extends Activity implements
     private boolean isLiveStream;
     private int decoderType;
     private LocalStreamProxy localProxy;
+    private tv.biliclassic.util.DashTsProxy mDashTsProxy;
+    private boolean mDashTsEnabled;
+    /** 直播 HLS-TS：LiveTsProxy 串联分片成无界 TS 流（系统解码器专用）。 */
+    private tv.biliclassic.util.LiveTsProxy mLiveTsProxy;
+    /** LiveInfoActivity 检测到系统解码器 + HLS-TS 分片时传入。 */
+    private boolean mLiveTsProxyRequested;
 
     private boolean isPlaying = false;
     private boolean isPrepared = false;
@@ -212,6 +220,7 @@ public class BiliPlayerActivity extends Activity implements
     private boolean surfaceReady = false;
     private boolean pendingPrepare = false;
     private int mSeekWhenPrepared = 0;
+    private boolean mNativeStartupPreroll;
     private boolean mStartAfterSeek = false;
     private int mInitialSeekTarget = 0;
     private boolean mInitialSeekHold = false;
@@ -223,6 +232,23 @@ public class BiliPlayerActivity extends Activity implements
 
     private boolean mSeekPending = false;
     private long mSeekTarget = 0L;
+    private long mQueuedSeekTarget = -1L;
+    private final Runnable mSeekTimeout = new Runnable() {
+        public void run() {
+            if (mSeekPending && mediaPlayer != null) {
+                Log.w("BiliPlayer", "Seek callback timed out at " + mSeekTarget);
+                finishVideoSeek(mediaPlayer);
+            }
+        }
+    };
+    private long mDashTsSeekTargetMs = 0L;
+    private boolean mWasPlayingBeforeDashTsSeek = false;
+    private Thread mDashTsSeekThread = null;
+    /** Extractor position is relative to the restarted TS stream; add this base. */
+    private long mDashTsPositionBaseMs = 0L;
+
+    private long mLastUserSeekAt = 0L;
+    private long mLastUserSeekPosition = -1L;
     private long mPausedSeekTarget = -1L;
     private long mSeekDisplayTarget = 0L;
     private long mSeekDisplayHoldUntil = 0L;
@@ -255,21 +281,17 @@ public class BiliPlayerActivity extends Activity implements
         public boolean isPlaying() { return isPlaying; }
         public boolean isPrepared() { return isPrepared; }
         public void pausePlayer() {
-            if (mediaPlayer != null) { mediaPlayer.pause(); isPlaying = false; updatePlayPauseButton(); }
+            if (mediaPlayer != null && isPlaying) togglePlayPause();
         }
-    public void resumePlayer() {
-            if (mediaPlayer != null && isPrepared) { mediaPlayer.start(); isPlaying = true; updatePlayPauseButton(); if (!isLiveStream) handler.sendEmptyMessage(MSG_UPDATE_PROGRESS); }
+        public void resumePlayer() {
+            if (mediaPlayer != null && isPrepared && !isPlaying) togglePlayPause();
         }
     };
 
     private void cancelAutoResume() {
     if (!isPrepared || mediaPlayer == null) return;
     mStartAfterSeek = false;
-    try {
-        mediaPlayer.seekTo(0);
-    } catch (Throwable ignored) {
-    }
-    if (mDanmakuManager != null) mDanmakuManager.seekTo(0L);
+    seekVideo(0L);
     mLastKnownPosition = 0;
     if (!isPlaying) {
         try {
@@ -278,9 +300,10 @@ public class BiliPlayerActivity extends Activity implements
         } catch (Throwable ignored) {
         }
     }
+    syncDanmakuPlaybackState();
     updatePlayPauseButton();
     updateTimeDisplay();
-    handler.sendEmptyMessage(MSG_UPDATE_PROGRESS);
+    restartProgressUpdates();
     }
 
     private boolean optionsMenuInflated = false;
@@ -289,6 +312,24 @@ public class BiliPlayerActivity extends Activity implements
     private int mDuration = 0;
     private int videoWidth = 0;
     private int videoHeight = 0;
+    private float videoDisplayAspectRatio;
+    private final IMediaPlayer.OnVideoSizeChangedListener videoSizeListener =
+            new IMediaPlayer.OnVideoSizeChangedListener() {
+                @Override
+                public void onVideoSizeChanged(IMediaPlayer player, int width, int height,
+                                               int sarNum, int sarDen) {
+                    if (player != mediaPlayer || !isPrepared || width <= 0 || height <= 0) return;
+                    float ratio = displayAspectRatio(width, height, sarNum, sarDen);
+                    if (videoWidth == width && videoHeight == height && videoDisplayAspectRatio == ratio) return;
+                    videoWidth = width;
+                    videoHeight = height;
+                    videoDisplayAspectRatio = ratio;
+                    if (mRendererType == RENDERER_TEXTUREVIEW) {
+                        configureTextureViewBufferSize(PlayerCompat.getSurfaceTexture(videoView));
+                    }
+                    refreshVideoLayout();
+                }
+            };
     private int currentAspectRatio = ASPECT_RATIO_ADJUST_CONTENT;
     private long mLastApplyTime = 0;
 
@@ -305,7 +346,6 @@ public class BiliPlayerActivity extends Activity implements
     private ViewStub optionsMenuStub;
     private ViewGroup optionsMenuItems;
     private View optionsMenuItemPlayer;
-    private View optionsMenuItemAudio;
     private View optionsMenuItemDanmaku;
     private View optionsMenuItemSubtitle;
     private View optionsMenuItemBlock;
@@ -383,18 +423,17 @@ public class BiliPlayerActivity extends Activity implements
 
     private TextView mSubtitleView;
     private JSONArray mSubtitleList;
-    private final ArrayList<SubtitleCue> mSubtitleCues = new ArrayList<SubtitleCue>();
+    private SubtitleTimeline mSubtitleTimeline;
     private String mSubtitleLan = "auto";
     private long mSubtitleCid = -1;
     private int mSubtitleCueIndex = -1;
+    private int mSubtitleCursor = -1;
+    private int mSubtitleRequest;
+    private long mSubtitleSeekUntil;
+    private boolean mSubtitleForeground;
+    private boolean mSubtitleBuffering;
     private boolean mSubtitleLoading;
     private boolean mPendingSubtitleMenu;
-
-    private static class SubtitleCue {
-        long from;
-        long to;
-        String text;
-    }
 
     private Handler handler = new Handler() {
         @Override
@@ -409,6 +448,9 @@ public class BiliPlayerActivity extends Activity implements
                 case MSG_UPDATE_TIME:
                     updateDateTime();
                     break;
+                case MSG_UPDATE_SUBTITLE:
+                    updateSubtitle();
+                    break;
             }
         }
     };
@@ -417,10 +459,53 @@ public class BiliPlayerActivity extends Activity implements
 
     // 加载动画（preloading 布局，动画由 AnimationDrawable 自动播放）
     private View mLoadingOverlay;
+    private static final long OPENING_DANMAKU_TIMEOUT_MS = 2500L;
+    private boolean mStartWithOpeningDanmaku;
+    private OpeningPlayback mOpeningPlayback;
+
+    private final class OpeningPlayback implements Runnable {
+        final IMediaPlayer player;
+        final DanmakuManager danmaku;
+        boolean ready;
+        boolean hasOpeningFrame;
+        boolean started;
+        long videoTimestampBeforeStart;
+
+        OpeningPlayback(IMediaPlayer player, DanmakuManager danmaku) {
+            this.player = player;
+            this.danmaku = danmaku;
+        }
+
+        void startIfReady() {
+            if (mOpeningPlayback != this || player != mediaPlayer || isFinishing() || started || !ready
+                    || (!mSubtitleForeground && !keepBackground)) return;
+            handler.removeCallbacks(this);
+            started = true;
+            if (hasOpeningFrame) {
+                videoTimestampBeforeStart = PlayerCompat.getSurfaceTextureTimestamp(
+                        PlayerCompat.getSurfaceTexture(videoView));
+            }
+            if (isPlaybackBenchmark()) Log.i("BiliBench", "opening video start danmakuReady=" + hasOpeningFrame);
+            if (!hasOpeningFrame) mOpeningPlayback = null;
+            startPlayerAndRefresh(player, false);
+            if (mOpeningPlayback == this) handler.postDelayed(this, 1000L);
+        }
+
+        @Override public void run() {
+            if (mOpeningPlayback != this) return;
+            if (started) {
+                cancelOpeningPlayback();
+                syncDanmakuPlaybackState();
+            } else {
+                danmaku.cancelOpeningFrame();
+                ready = true;
+                startIfReady();
+            }
+        }
+    }
     private ImageView mLoadingIcon;
     private int mLoadingFrameIndex;
     private Runnable mLoadingFrameRunnable;
-    private boolean mLoadingOverlayFading;
     private boolean mExitCleanupDone;
     private boolean mKeepPendingSeekForNextActivity;
     private android.graphics.drawable.Drawable[] mLoadingFrameDrawables;
@@ -434,29 +519,23 @@ public class BiliPlayerActivity extends Activity implements
 
     private PlayerCompat.SurfaceTextureCallback createSurfaceTextureListener() {
         return new PlayerCompat.SurfaceTextureCallback() {
+            private boolean loggedVideoUpdate;
+
             public void onSurfaceTextureAvailable(Object st, int width, int height) {
                 mVideoSurface = PlayerCompat.createSurfaceFromTexture(st);
-                surfaceReady = true;
+                surfaceReady = mVideoSurface != null;
+                if (!surfaceReady) return;
+                configureTextureViewBufferSize(st);
                 if (pendingPrepare) {
                     pendingPrepare = false;
                     resolveAndPrepare();
                 } else if (mediaPlayer != null) {
-                    if (isPrepared && videoWidth > 0 && videoHeight > 0) {
-                        try {
-                            st.getClass().getMethod("setDefaultBufferSize", int.class, int.class)
-                                    .invoke(st, Integer.valueOf(videoWidth), Integer.valueOf(videoHeight));
-                        } catch (Throwable t) {}
-                    }
-                    try {
-                        mediaPlayer.setSurface(mVideoSurface);
-                        if (isPrepared && isPlaying) {
-                            mediaPlayer.start();
-                        }
-                    } catch (Exception e) {}
+                    setDisplayOnPlayer();
                 }
             }
 
             public void onSurfaceTextureSizeChanged(Object st, int width, int height) {
+                configureTextureViewBufferSize(st);
                 if (mediaPlayer != null) {
                     try {
                         mediaPlayer.setSurface(mVideoSurface);
@@ -467,11 +546,15 @@ public class BiliPlayerActivity extends Activity implements
             public boolean onSurfaceTextureDestroyed(Object st) {
                 surfaceReady = false;
                 if (mediaPlayer != null && mRendererType != RENDERER_SURFACEVIEW) {
-                    if (isPrepared) {
+                    if (isPrepared && !keepBackground) {
                         try {
                             mSeekWhenPrepared = (int) mediaPlayer.getCurrentPosition();
                         } catch (Exception e) {}
                     }
+                    // Background playback must not keep writing to an abandoned buffer queue.
+                    try {
+                        mediaPlayer.setSurface(null);
+                    } catch (Exception ignored) {}
                 }
                 if (mVideoSurface != null) {
                     mVideoSurface.release();
@@ -480,8 +563,35 @@ public class BiliPlayerActivity extends Activity implements
                 return true;
             }
 
-            public void onSurfaceTextureUpdated(Object st, int width, int height) {}
+            public void onSurfaceTextureUpdated(Object st, int width, int height) {
+                OpeningPlayback opening = mOpeningPlayback;
+                final boolean measureFirstFrame = !loggedVideoUpdate && isPlaybackBenchmark();
+                long timestamp = (opening != null && opening.started) || measureFirstFrame
+                        ? PlayerCompat.getSurfaceTextureTimestamp(st) : 0;
+                if (opening != null && opening.started && timestamp != 0
+                        && timestamp != opening.videoTimestampBeforeStart) {
+                    cancelOpeningPlayback();
+                    syncDanmakuPlaybackState();
+                }
+                if (measureFirstFrame && timestamp != 0) {
+                    loggedVideoUpdate = true;
+                    Log.i("BiliBench", "video TextureView received frame");
+                }
+            }
         };
+    }
+
+    private void configureTextureViewBufferSize(Object surfaceTexture) {
+        if (surfaceTexture == null || videoWidth <= 0 || videoHeight <= 0) return;
+        try {
+            surfaceTexture.getClass().getMethod("setDefaultBufferSize", int.class, int.class)
+                    .invoke(surfaceTexture, Integer.valueOf(videoWidth), Integer.valueOf(videoHeight));
+            mTextureViewConfigured = true;
+        } catch (Throwable t) {
+            mTextureViewConfigured = false;
+            android.util.Log.w("BiliPlayer", "TextureView buffer size setup failed "
+                    + videoWidth + "x" + videoHeight, t);
+        }
     }
 
     @Override
@@ -505,9 +615,13 @@ public class BiliPlayerActivity extends Activity implements
         if (SdkHelper.getSdkInt() >= 19) {
             hideSystemUI();
             // OnSystemUiVisibilityChangeListener 是 API 11+ 接口，硬失败平台上
-            // 匿名实现会导致整类拒载，统一走 PlayerCompat 的 Proxy 实现
+            // 匿名实现会导致整类拒载，统一走 PlayerCompat 的 Proxy 实现。
+            // 导航栏意外重新可见（如边缘滑动、ROM 行为）时 3 秒后自动再隐藏。
+            PlayerCompat.setAutoRehideSystemUiListener(
+                    getWindow().getDecorView(), handler, mRehideNavRunnable);
         }
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        // 屏幕常亮由 updateKeepScreenOn() 按播放状态统一管理（功耗优化：
+        // 暂停/播完/后台不再点亮屏幕），见 updatePlayPauseButton()。
         getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0xFF000000));
         // API 21+ 消费所有系统窗口插入，防止旋转后安全区/挖孔推回布局
         // （WindowInsets 为 API 20+ 类，同样必须经 PlayerCompat 反射）
@@ -533,18 +647,36 @@ public class BiliPlayerActivity extends Activity implements
         mHideLoading = getIntent().getBooleanExtra("hide_loading", false);
         mForceHwDecode = getIntent().getBooleanExtra("force_hw_decode", false);
         isLiveStream = getIntent().getBooleanExtra("live", false);
+        mLiveTsProxyRequested = isLiveStream
+                && getIntent().getBooleanExtra("live_hls_ts", false);
         boolean onlineMode = getIntent().getBooleanExtra("online_mode", false);
         decoderType = SettingsActivity.getDecoderType();
         // Android 1.x: allow manually selected IJK software decoding.
         if (SdkHelper.getSdkInt() < 3 && decoderType == DECODER_IJK_HARD) {
             decoderType = DECODER_IJK_SOFT;
         }
-        // System Stagefright cannot parse fragmented DASH MP4. Keep the
-        // original restriction and use IJK for DASH on supported systems.
+        // System Stagefright cannot parse fragmented DASH MP4. We now
+        // transmux DASH to MPEG-TS in-process (DashTsProxy). MPEG2TSExtractor
+        // has shipped and registered its sniffer since 2010-06 (Froyo era;
+        // present in the gingerbread DataSource.cpp RegisterDefaultSniffers),
+        // so the practical gate is API 9+. Older platforms still fall back
+        // to IJK.
         if (SdkHelper.getSdkInt() >= 4 && onlineMode
                 && SettingsActivity.getPlayStreamFormat() == 16
                 && decoderType == DECODER_SYSTEM) {
-            decoderType = SdkHelper.getSdkInt() >= 16 ? DECODER_IJK_HARD : DECODER_IJK_SOFT;
+            if (SdkHelper.getSdkInt() >= 9) {
+                mDashTsEnabled = true; // 交给 preparePlayerIfReady 里的 DashTsProxy 探测
+            } else {
+                decoderType = DECODER_IJK_SOFT;
+                Toast.makeText(this, getString(R.string.dash_requires_ijk), Toast.LENGTH_LONG).show();
+            }
+        }
+        // 直播系统解码器依赖 MPEG2TSExtractor（同 DASH-TS，API 9+）。2.2 及以下
+        // 连 FLVExtractor（2010-08 gingerbread 提交）也没有，直播流必然解不了，
+        // 直接强制 IJK 软解，避免"选 FLV -> 系统播放器失败 -> onError 兜底"的白试。
+        if (mLiveTsProxyRequested && SdkHelper.getSdkInt() < 9) {
+            mLiveTsProxyRequested = false;
+            decoderType = DECODER_IJK_SOFT;
             Toast.makeText(this, getString(R.string.dash_requires_ijk), Toast.LENGTH_LONG).show();
         }
         if (mForceHwDecode && SdkHelper.getSdkInt() >= 16) {
@@ -555,6 +687,11 @@ public class BiliPlayerActivity extends Activity implements
         }
 
         videoUrl = getIntent().getStringExtra("video_url");
+        if (isPlaybackBenchmark()) {
+            decoderType = DECODER_IJK_SOFT;
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                    | WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED);
+        }
         audioUrl = getIntent().getStringExtra("audio_url");
         mProxyDurationMs = getIntent().getLongExtra("duration_ms", 0);
         videoTitle = getIntent().getStringExtra("video_title");
@@ -611,12 +748,26 @@ public class BiliPlayerActivity extends Activity implements
             }).start();
         }
         mRendererType = SettingsActivity.getRendererType();
+        if (isPlaybackBenchmark()) {
+            String mode = getIntent().getStringExtra("bili_bench_surface");
+            if ("dfm-gles2".equals(mode) || "dfm-gles3".equals(mode)) {
+                mRendererType = getIntent().getBooleanExtra("bili_bench_texture", false)
+                        ? RENDERER_TEXTUREVIEW : RENDERER_SURFACEVIEW;
+            } else if ("timeline-es2".equals(mode) || "timeline-es3".equals(mode) || "dfm-view".equals(mode)) {
+                mRendererType = RENDERER_SURFACEVIEW;
+            }
+        }
         if (mRendererType == RENDERER_TEXTUREVIEW && SdkHelper.getSdkInt() < 14) {
             mRendererType = RENDERER_SURFACEVIEW;
         }
 
         mAid = getIntent().getLongExtra("aid", 0);
         mCid = getIntent().getLongExtra("cid", 0);
+        String danmakuCachePath = getIntent().getStringExtra("danmaku_cache_path");
+        if (danmakuCachePath != null && danmakuCachePath.length() > 0) {
+            File danmakuFile = new File(danmakuCachePath);
+            if (danmakuFile.isFile() && danmakuFile.length() > 0) mOfflineDanmakuFile = danmakuFile;
+        }
 
         if (!isLiveStream && mAid > 0
                 && !SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PRIVACY_MODE, false)) {
@@ -675,13 +826,16 @@ public class BiliPlayerActivity extends Activity implements
                             return;
                         } catch (Exception e) {
                         }
+                    } else if (ExternalPlayerExtras.isRetro(playerPkg)) {
+                        extIntent = ExternalPlayerExtras.newRetroIntent();
+                        putExternalPlayerExtras(extIntent, playUrl);
                     } else {
                         extIntent = new Intent(Intent.ACTION_VIEW);
                         extIntent.setDataAndType(Uri.parse(playUrl), "video/mp4");
                         if (playerPkg != null) {
                             try { Intent.class.getMethod("setPackage", String.class).invoke(extIntent, new Object[]{playerPkg}); } catch (Exception ignored) {};
                         }
-                        putExternalPlayerExtras(extIntent);
+                        putExternalPlayerExtras(extIntent, playUrl);
                     }
                     extIntent.putExtra("_from_external_redirect", true);
                     try {
@@ -715,7 +869,9 @@ public class BiliPlayerActivity extends Activity implements
         sPendingSeekPosition = 0;
         // 断点续播：从 B 站播放地址接口带回的上次进度（毫秒）作为默认 seek 位置。
         // 仅在没有任何其他待跳转位置（如画质切换/后台恢复）时生效；直播不续播。
-        if (mSeekWhenPrepared <= 0 && !isLiveStream) {
+        if (tv.biliclassic.BuildConfig.PLAYBACK_BENCHMARK) {
+            mSeekWhenPrepared = 0;
+        } else if (mSeekWhenPrepared <= 0 && !isLiveStream) {
             int resumePosition = getIntent().getIntExtra("resume_position", 0);
             if (resumePosition <= 0 && mAid > 0 && mCid > 0
                     && !tv.biliclassic.util.LocalHistoryStore.isLoggedIn()) {
@@ -752,8 +908,10 @@ public class BiliPlayerActivity extends Activity implements
      * name（标题）、R.string.danmaku（弹幕 XML 地址）、live_mode（直播标记）。
      * 支持这些 extras 的播放器（如凉腕）可据此直接在线播放。
      */
-    private void putExternalPlayerExtras(Intent extIntent) {
+    private void putExternalPlayerExtras(Intent extIntent, String sourceUrl) {
         try {
+            ExternalPlayerExtras.putForOnline(extIntent, videoTitle, mCid,
+                    getIntent().getIntExtra("resume_position", 0), sourceUrl);
             String cookie = CookieGenerator.getCookieString(true);
             String referer = "https://www.bilibili.com/";
             if (cookie != null && cookie.length() > 0) {
@@ -899,10 +1057,11 @@ public class BiliPlayerActivity extends Activity implements
                                 % LoadingFrames.TV_CHAN.length;
                         mLoadingIcon.setImageDrawable(getLoadingFrame(mLoadingFrameIndex));
                         mLoadingIcon.invalidate();
-                        handler.postDelayed(this, 220L);
+                        // 0.5.0/0.5.1 频率：每帧 100ms（c4f06ae 曾降到 220ms 导致老设备抖动过慢）
+                        handler.postDelayed(this, 100L);
                     }
                 };
-                handler.postDelayed(mLoadingFrameRunnable, 220L);
+                handler.postDelayed(mLoadingFrameRunnable, 100L);
                 return;
             }
             mLoadingIcon.setImageResource(R.anim.bili_loading_tv_chan);
@@ -978,45 +1137,30 @@ public class BiliPlayerActivity extends Activity implements
         mInitialSeekHold = false;
         handler.removeCallbacks(mInitialSeekTimeout);
         try {
-            if (mediaPlayer != null) mediaPlayer.setVolume(1f, 1f);
+            if (!mNativeStartupPreroll && mediaPlayer != null) mediaPlayer.setVolume(1f, 1f);
         } catch (Throwable ignored) {
         }
         hideLoadingOverlay();
         showBuffering(false);
         updateTimeDisplay();
+        refreshSubtitleSchedule();
+        syncDanmakuPlaybackState();
     }
 
     private void hideLoadingOverlay() {
-        final View overlay = mLoadingOverlay;
-        View legacyOverlay = findViewById(R.id.preloading_view);
-        if (legacyOverlay != null && legacyOverlay != overlay) {
-            legacyOverlay.setVisibility(View.GONE);
-        }
+        View overlay = mLoadingOverlay;
         if (overlay == null) return;
-        mLoadingOverlayFading = true;
+
+        // Hide the whole opaque overlay before touching the animation drawable.
+        // Keep it in the layout so the video Surface is not resized during the handoff.
+        overlay.setVisibility(View.INVISIBLE);
         stopLoadingAnimation();
-        if (mLoadingIcon != null) {
-            mLoadingIcon.setVisibility(View.GONE);
-            mLoadingIcon.setImageDrawable(null);
-            if (tv.biliclassic.util.SdkHelper.getSdkInt() >= 11) {
-                PlayerCompat.setLayerType(mLoadingIcon, View.LAYER_TYPE_NONE);
-            }
-        }
-        if (tv.biliclassic.util.SdkHelper.getSdkInt() >= 11) {
-            PlayerCompat.setLayerType(overlay, View.LAYER_TYPE_NONE);
-        }
-        overlay.clearAnimation();
-        overlay.setVisibility(View.GONE);
-        android.view.ViewParent parent = overlay.getParent();
-        if (parent instanceof android.view.ViewGroup) {
-            ((android.view.ViewGroup) parent).removeView(overlay);
-        }
         View content = findViewById(android.R.id.content);
         if (content != null) content.invalidate();
         mLoadingOverlay = null;
         mLoadingIcon = null;
         mLoadingStep1 = null;
-        mLoadingOverlayFading = false;
+        mStageEcho = null;
         if (mGestureController != null) {
             mGestureController.setEnableGesture(enableGesture);
         }
@@ -1040,17 +1184,11 @@ public class BiliPlayerActivity extends Activity implements
                     }
 
                     public void onSeekTo(long position) {
-                        if (mediaPlayer != null && isPrepared && mDuration > 0) {
-                            mSeekPending = true;
-                            mSeekTarget = position;
-                            if (!isPlaying) mPausedSeekTarget = position;
-                            mediaPlayer.seekTo(position);
-                            if (mDanmakuManager != null) mDanmakuManager.seekTo(position);
-                            if (!isPlaying && mDanmakuManager != null) mDanmakuManager.pause();
-                            if (tvCurrentTime != null) {
-                                tvCurrentTime.setText(formatTime((int) position));
-                            }
-                        }
+                        requestUserSeek(position);
+                    }
+
+                    public void onSeekPreviewDiscarded() {
+                        updateTimeDisplay();
                     }
                 });
         mGestureController.setLiveStream(isLiveStream);
@@ -1091,6 +1229,25 @@ public class BiliPlayerActivity extends Activity implements
         }
     }
 
+    private static float displayAspectRatio(int width, int height, int sarNum, int sarDen) {
+        float ratio = (float) width / height;
+        return sarNum > 0 && sarDen > 0 ? ratio * ((float) sarNum / sarDen) : ratio;
+    }
+
+    private float getVideoDisplayAspectRatio() {
+        return videoDisplayAspectRatio > 0 ? videoDisplayAspectRatio : (float) videoWidth / videoHeight;
+    }
+
+    private void refreshVideoLayout() {
+        if (videoView == null || !isPrepared) return;
+        if (mGestureController != null) {
+            applyVideoScale(mGestureController.getCurrentScale(),
+                    mGestureController.getTranslateX(), mGestureController.getTranslateY());
+        } else {
+            applyAspectRatio(currentAspectRatio);
+        }
+    }
+
     private void applyVideoScale(float scale, float translateX, float translateY) {
         if (videoView == null) return;
         if (videoWidth == 0 || videoHeight == 0) {
@@ -1116,7 +1273,7 @@ public class BiliPlayerActivity extends Activity implements
 
         // 计算目标比例
         float containerRatio = (float) containerWidth / containerHeight;
-        float videoRatio = (float) videoWidth / videoHeight;
+        float videoRatio = getVideoDisplayAspectRatio();
 
         float targetRatio = resolveTargetRatio(currentAspectRatio, videoRatio, containerRatio);
 
@@ -1173,7 +1330,7 @@ public class BiliPlayerActivity extends Activity implements
                     if (videoWidth == 0 || videoHeight == 0) return;
 
                     float containerRatio = (float) containerWidth / containerHeight;
-                    float videoRatio = (float) videoWidth / videoHeight;
+                    float videoRatio = getVideoDisplayAspectRatio();
 
                     float targetRatio = resolveTargetRatio(currentAspectRatio, videoRatio, containerRatio);
 
@@ -1189,14 +1346,26 @@ public class BiliPlayerActivity extends Activity implements
                     if (baseWidth < 1) baseWidth = 1;
                     if (baseHeight < 1) baseHeight = 1;
 
+                    // Android 4.x HWUI can pick nearest-neighbor even when the video
+                    // buffer and its TextureView have different sizes. Android 5.0+
+                    // AOSP checks the buffer size itself. Preserve the 1:1 path on
+                    // older systems, too; gesture zoom already has a View transform.
+                    int sdk = SdkHelper.getSdkInt();
+                    boolean needsLegacyFiltering = sdk >= 14 && sdk < 21
+                            && (videoWidth != baseWidth || videoHeight != baseHeight);
+                    // Expand symmetrically and scale back to the exact display bounds.
+                    int filterPadding = needsLegacyFiltering ? 2 : 0;
+                    int layoutWidth = baseWidth + filterPadding;
+                    int layoutHeight = baseHeight + filterPadding;
+
                     // 布局尺寸固定为基础尺寸（容器适配），避免尺寸变化触发
                     // onSurfaceTextureSizeChanged → Surface 重建 → 放大抖动
                     FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) videoView.getLayoutParams();
                     if (lp == null) {
-                        lp = new FrameLayout.LayoutParams(baseWidth, baseHeight);
+                        lp = new FrameLayout.LayoutParams(layoutWidth, layoutHeight);
                     }
-                    lp.width = baseWidth;
-                    lp.height = baseHeight;
+                    lp.width = layoutWidth;
+                    lp.height = layoutHeight;
                     lp.gravity = android.view.Gravity.CENTER;
                     lp.leftMargin = 0;
                     lp.topMargin = 0;
@@ -1231,8 +1400,9 @@ public class BiliPlayerActivity extends Activity implements
                     // setPivotX/setScaleX/setTranslationX 等是 API 11+ 方法，
                     // 经 PlayerCompat 反射调用，老平台自动跳过
                     PlayerCompat.setViewTransform(videoView,
-                            baseWidth / 2.0f, baseHeight / 2.0f,
-                            userScale, userScale,
+                            layoutWidth / 2.0f, layoutHeight / 2.0f,
+                            needsLegacyFiltering ? userScale * baseWidth / layoutWidth : userScale,
+                            needsLegacyFiltering ? userScale * baseHeight / layoutHeight : userScale,
                             finalTranslateX, finalTranslateY);
                     videoView.requestLayout();
                 }
@@ -1257,7 +1427,7 @@ public class BiliPlayerActivity extends Activity implements
             }
 
             float svContainerRatio = (float) containerWidth / containerHeight;
-            float svVideoRatio = (float) videoWidth / videoHeight;
+            float svVideoRatio = getVideoDisplayAspectRatio();
 
             float svTargetRatio = resolveTargetRatio(currentAspectRatio, svVideoRatio, svContainerRatio);
 
@@ -1299,6 +1469,9 @@ public class BiliPlayerActivity extends Activity implements
                 svFinalTranslateY = 0;
             }
 
+            if (applySharedVideoRect(containerWidth, containerHeight, svFinalW, svFinalH,
+                    svFinalTranslateX, svFinalTranslateY)) return;
+
             FrameLayout.LayoutParams svLp = (FrameLayout.LayoutParams) videoView.getLayoutParams();
             if (svLp == null) {
                 svLp = new FrameLayout.LayoutParams(svFinalW, svFinalH);
@@ -1316,6 +1489,10 @@ public class BiliPlayerActivity extends Activity implements
             // SurfaceView 内容随 View 尺寸变化而拉伸/放大（改尺寸缩放路径）
             if (surfaceHolder != null && videoWidth > 0 && videoHeight > 0) {
                 try {
+                    if (usesLegacyGles2Surface()) {
+                        surfaceHolder.setSizeFromLayout();
+                        return;
+                    }
                     int bufferW = (int) (videoWidth * svUserScale);
                     int bufferH = (int) (videoHeight * svUserScale);
                     if (bufferW < 1) bufferW = 1;
@@ -1333,6 +1510,7 @@ public class BiliPlayerActivity extends Activity implements
         if (container == null) return;
 
         container.removeAllViews();
+        mTextureViewConfigured = false;
 
         // TextureView 是 API 14+ 类，new-instance 直接出现在字节码里会让
         // 硬失败平台拒载整类，统一经 PlayerCompat 反射创建
@@ -1361,7 +1539,7 @@ public class BiliPlayerActivity extends Activity implements
             surfaceHolder.addCallback(this);
         }
 
-        videoView.setKeepScreenOn(true);
+        videoView.setKeepScreenOn(isPlaying);
         container.addView(videoView, 0);
         ensureBufferingSnapshot(container);
     }
@@ -1370,6 +1548,7 @@ public class BiliPlayerActivity extends Activity implements
         if (mediaPlayer == null) return;
         try {
             if (mRendererType == RENDERER_TEXTUREVIEW && mVideoSurface != null) {
+                configureTextureViewBufferSize(PlayerCompat.getSurfaceTexture(videoView));
                 mediaPlayer.setSurface(mVideoSurface);
             } else if (surfaceHolder != null) {
                 mediaPlayer.setDisplay(surfaceHolder);
@@ -1379,6 +1558,38 @@ public class BiliPlayerActivity extends Activity implements
 
     private void initViews() {
         createVideoView();
+        final View videoContainer = findViewById(R.id.video_container);
+        if (isPlaybackBenchmark() && getIntent().getBooleanExtra("bili_bench_canvas_16_9", false)
+                && videoContainer != null) {
+            final View danmaku = findViewById(R.id.danmaku_view);
+            final View root = (View) videoContainer.getParent();
+            root.getViewTreeObserver().addOnGlobalLayoutListener(
+                    new android.view.ViewTreeObserver.OnGlobalLayoutListener() {
+                public void onGlobalLayout() {
+                    int width = Math.min(root.getWidth(), root.getHeight() * 16 / 9);
+                    if (width <= 0) return;
+                    setBenchmarkCanvas(videoContainer, width);
+                    if (danmaku != null) setBenchmarkCanvas(danmaku, width);
+                }
+            });
+        }
+        if (videoContainer != null) {
+            videoContainer.getViewTreeObserver().addOnGlobalLayoutListener(
+                    new android.view.ViewTreeObserver.OnGlobalLayoutListener() {
+                        private int width;
+                        private int height;
+
+                        @Override
+                        public void onGlobalLayout() {
+                            int newWidth = videoContainer.getWidth();
+                            int newHeight = videoContainer.getHeight();
+                            if (width == newWidth && height == newHeight) return;
+                            width = newWidth;
+                            height = newHeight;
+                            if (width > 0 && height > 0) refreshVideoLayout();
+                        }
+                    });
+        }
 
         lockOverlayStub = (ViewStub) findViewById(R.id.lock_view);
         danmakuInputStub = (ViewStub) findViewById(R.id.danmaku_sender_viewstub);
@@ -1668,25 +1879,9 @@ public class BiliPlayerActivity extends Activity implements
                                 if (newProgress < 0) newProgress = 0;
                                 if (newProgress > sb.getMax()) newProgress = sb.getMax();
                                 sb.setProgress(newProgress);
-                                // 执行跳转
-                                if (mediaPlayer != null && isPrepared && mDuration > 0) {
-                                    long position = ((long) newProgress) * mDuration / 1000;
-                                    mSeekPending = true;
-                                    mSeekTarget = position;
-                                    if (!isPlaying) mPausedSeekTarget = position;
-                                    mediaPlayer.seekTo(position);
-                                    if (mDanmakuManager != null) {
-                                        mDanmakuManager.seekTo(position);
-                                        if (isPlaying) {
-                                            mDanmakuManager.resume();
-                                        } else {
-                                            mDanmakuManager.pause();
-                                        }
-                                    }
-                                    if (tvCurrentTime != null) {
-                                        tvCurrentTime.setText(formatTime((int) position));
-                                    }
-                                }
+                                // 执行跳转；onStopTrackingTouch 可能还会回调同一位置，
+                                // requestUserSeek 会去重，避免重复 seek 导致音频轨重建。
+                                requestUserSeek(((long) newProgress) * mDuration / 1000);
                             }
                             return false;
 
@@ -1696,7 +1891,7 @@ public class BiliPlayerActivity extends Activity implements
                 }
             });
 
-            seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+        seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
                 public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
                     if (fromUser && mediaPlayer != null && isPrepared && mDuration > 0) {
                         long newPosition = ((long) progress) * mDuration / 1000;
@@ -1708,6 +1903,7 @@ public class BiliPlayerActivity extends Activity implements
                 }
                 public void onStartTrackingTouch(SeekBar seekBar) {
                     mIsDragging = true;
+                    syncDanmakuPlaybackState();
                     handler.removeMessages(MSG_HIDE_CONTROLS);
                     Log.d("SeekBarDebug", "onStartTrackingTouch: max=" + seekBar.getMax() + ", progress=" + seekBar.getProgress());
                 }
@@ -1718,14 +1914,10 @@ public class BiliPlayerActivity extends Activity implements
                     if (mediaPlayer != null && isPrepared && mDuration > 0) {
                         mInitialSeekTarget = 0;
                         long position = ((long) progress) * mDuration / 1000;
-                        Log.d("SeekBarDebug", "��ת��: " + position + "ms");
-                                        mSeekPending = true;
-                        mSeekTarget = position;
-                        if (!isPlaying) mPausedSeekTarget = position;
-                        mediaPlayer.seekTo(position);
-                        if (mDanmakuManager != null) mDanmakuManager.seekTo(position);
-                        if (!isPlaying && mDanmakuManager != null) mDanmakuManager.pause();
+                        Log.d("SeekBarDebug", "seek to: " + position + "ms");
+                        requestUserSeek(position);
                     }
+                    syncDanmakuPlaybackState();
                     showControlsWithAutoHide();
                 }
             });
@@ -1735,17 +1927,12 @@ public class BiliPlayerActivity extends Activity implements
         mDanmakuContainer = (FrameLayout) findViewById(R.id.danmaku_view);
         if (mDanmakuContainer != null) {
             mDanmakuManager = createDanmakuManager();
-
-            String danmakuCachePath = getIntent().getStringExtra("danmaku_cache_path");
-            if (danmakuCachePath != null && danmakuCachePath.length() > 0) {
-                File danmakuFile = new File(danmakuCachePath);
-                if (danmakuFile.exists() && danmakuFile.length() > 0) {
-                    mDanmakuManager.setOfflineDanmakuFile(danmakuFile);
-                }
-            }
-
             mDanmakuManager.init();
-            mDanmakuContainer.setVisibility(View.INVISIBLE);
+            // Keep the VOD TextureView host attached and drawable while loading.
+            // DFM cannot prepare or parse until its SurfaceTexture is available.
+            if (mRendererType != RENDERER_TEXTUREVIEW || isLiveStream) {
+                mDanmakuContainer.setVisibility(View.INVISIBLE);
+            }
         }
 
         showControlsWithAutoHide();
@@ -1760,6 +1947,8 @@ public class BiliPlayerActivity extends Activity implements
         long liveRoomId = getIntent().getLongExtra("live_room_id", mAid);
         DanmakuManager manager = new DanmakuManager(this, mDanmakuContainer, mAid, mCid,
                 danmakuInputStub, isLiveStream, liveRoomId);
+        manager.setVideoTextureView(mRendererType == RENDERER_TEXTUREVIEW);
+        manager.setOfflineDanmakuFile(mOfflineDanmakuFile);
         manager.setOnLoadListener(new DanmakuManager.OnLoadListener() {
             public void onLoadStarted() {
                 if (mStageEcho != null) mStageEcho.setPending("全舰弹幕装填");
@@ -2388,6 +2577,7 @@ public class BiliPlayerActivity extends Activity implements
 
     private void switchToPart(final int newPartIndex) {
         if (mCids == null || newPartIndex < 0 || newPartIndex >= mCids.length) return;
+        flushLegacyPlaybackHistory();
 
         final long newCid = mCids[newPartIndex];
         final String newTitle = (mPartNames != null && newPartIndex < mPartNames.length)
@@ -2443,11 +2633,9 @@ public class BiliPlayerActivity extends Activity implements
                                     mediaSessionHelper.setMetadata(videoTitle, "");
                                 }
                                 mCid = newCid;
-        mSubtitleCid = -1;
-        mSubtitleCueIndex = -1;
-        mSubtitleCues.clear();
-        mSubtitleList = null;
-        loadSubtitles();
+                                mOfflineDanmakuFile = null;
+                                resetSubtitleTrack(true);
+                                loadSubtitles();
                                 mCurrentPartIndex = newPartIndex;
                                 if (newQnStrs != null && newQnVals != null) {
                                     mQualityNames = newQnStrs;
@@ -2521,6 +2709,7 @@ public class BiliPlayerActivity extends Activity implements
         if (videoView != null) {
             container.removeView(videoView);
         }
+        mTextureViewConfigured = false;
 
         View tv = null;
         boolean useTextureView = mRendererType == RENDERER_TEXTUREVIEW && SdkHelper.getSdkInt() >= 14;
@@ -2545,27 +2734,21 @@ public class BiliPlayerActivity extends Activity implements
             surfaceHolder.addCallback(this);
         }
 
-        videoView.setKeepScreenOn(true);
+        videoView.setKeepScreenOn(isPlaying);
         container.addView(videoView, 0);
         ensureBufferingSnapshot(container);
+    }
+
+    private boolean isPlaybackBenchmark() {
+        return tv.biliclassic.BuildConfig.PLAYBACK_BENCHMARK
+                && getIntent().getBooleanExtra("bili_playback_benchmark", false)
+                && videoUrl != null && videoUrl.startsWith("/mnt/sdcard/bili-perf-");
     }
 
     private boolean tryLoadIjkLibrary() {
         try {
             if (SdkHelper.getSdkInt() <= 3) {
                 return IjkLegacyLoader.loadCupcakeLibraries(this);
-            }
-            if (DeviceUtils.needsNoVfpIjk()) {
-                if (!IjkLegacyLoader.loadIjkFfmpegLegacy(this)) {
-                    return false;
-                }
-                if (!IjkLegacyLoader.loadAppLib(this, "libijksdl.so")) {
-                    return false;
-                }
-                if (!IjkLegacyLoader.loadAppLib(this, "libijkplayer.so")) {
-                    return false;
-                }
-                return true;
             }
             System.loadLibrary("ijkffmpeg");
             System.loadLibrary("ijksdl");
@@ -2575,7 +2758,11 @@ public class BiliPlayerActivity extends Activity implements
         }
     }
 
-    // no-VFP 路径下三个 native 库都已用绝对路径 System.load，loader 无需再 loadLibrary
+    private static boolean usesRuntimeIjkLoader() {
+        return SdkHelper.getSdkInt() <= 3;
+    }
+
+    // 运行时加载器已按依赖顺序用绝对路径加载 native 库。
     private static final tv.danmaku.ijk.media.player.IjkLibLoader LEGACY_LIB_LOADER =
             new tv.danmaku.ijk.media.player.IjkLibLoader() {
                 public void loadLibrary(String libName)
@@ -2587,6 +2774,17 @@ public class BiliPlayerActivity extends Activity implements
         if (localProxy != null) {
             localProxy.stop();
             localProxy = null;
+        }
+if (mDashTsProxy != null) {
+    mDashTsProxy.stop();
+    mDashTsProxy = null;
+}
+mDashTsSeekTargetMs = 0L;
+mWasPlayingBeforeDashTsSeek = false;
+mDashTsSeekThread = null;
+        if (mLiveTsProxy != null) {
+            mLiveTsProxy.stop();
+            mLiveTsProxy = null;
         }
 
         if (mDanmakuManager != null) {
@@ -2777,14 +2975,25 @@ public class BiliPlayerActivity extends Activity implements
             });
             splitAudioPlayer.setOnCompletionListener(new IMediaPlayer.OnCompletionListener() {
                 public void onCompletion(IMediaPlayer mp) {
-                    if (isPlaying && isPrepared && splitAudioEnabled
-                            && splitAudioPlayer != null) {
-                        try {
-                            splitAudioPlayer.seekTo((int) Math.max(0,
-                                    mediaPlayer == null ? 0 : mediaPlayer.getCurrentPosition()));
-                            splitAudioPlayer.start();
-                        } catch (Throwable ignored) {
-                        }
+                    if (!isPlaying || !isPrepared || mPlaybackCompleted
+                            || !splitAudioEnabled || splitAudioPlayer == null
+                            || mediaPlayer == null) {
+                        return;
+                    }
+                    // 正片已经接近结尾时不要“续播”分离音轨，否则 EOF 后会
+                    // 反复 seek/start，AudioTrack 迟迟不释放。
+                    long videoPos = 0;
+                    try {
+                        videoPos = mediaPlayer == null ? 0 : mediaPlayer.getCurrentPosition();
+                    } catch (Throwable ignored) {
+                    }
+                    if (mDuration > 0 && videoPos >= mDuration - 2000) {
+                        return;
+                    }
+                    try {
+                        splitAudioPlayer.seekTo((int) Math.max(0, videoPos));
+                        splitAudioPlayer.start();
+                    } catch (Throwable ignored) {
                     }
                 }
             });
@@ -2878,23 +3087,121 @@ public class BiliPlayerActivity extends Activity implements
         releasePlayer();
         mErrorToastShown = false;
 
-        mHardwareDecodeRetryCount = 0;
+        // Preserve the retry budget when preparePlayer is re-entered by a retry.
         mAllowDecoderFallback = SdkHelper.getSdkInt() >= 3;
 
         boolean isNetworkUrl = videoUrl != null && videoUrl.startsWith("http");
 
         String actualUrl = videoUrl;
         if (isNetworkUrl) {
-            Map<String, String> proxyHeaders = getProxyHeaders();
-            if (audioUrl != null && audioUrl.length() > 0) {
-                localProxy = new LocalStreamProxy(videoUrl, audioUrl, mProxyDurationMs, proxyHeaders);
-            } else {
-                localProxy = new LocalStreamProxy(videoUrl, proxyHeaders);
+            final Map<String, String> proxyHeaders = getProxyHeaders();
+            if (isLiveStream && mLiveTsProxyRequested && decoderType == DECODER_SYSTEM) {
+                // 直播 HLS：轮询 m3u8、串联 TS 分片成无界流，系统解码器经
+                // MPEG2TSExtractor 播放。fetchPlaylist 在构造后立即发起网络
+                // 请求，必须离开主线程（NetworkOnMainThreadException）；与
+                // DashTsProxy 同款后台线程 + join 保持同步时序。
+                final tv.biliclassic.util.LiveTsProxy tsProxy =
+                        new tv.biliclassic.util.LiveTsProxy(videoUrl, proxyHeaders);
+                Thread prepThread = new Thread(new Runnable() {
+                    public void run() {
+                        try {
+                            tsProxy.start();
+                        } catch (IOException e) {
+                            android.util.Log.w("BiliPlayer", "LiveTsProxy start failed", e);
+                        }
+                    }
+                }, "LiveTsPrepare");
+                prepThread.start();
+                try {
+                    prepThread.join();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                if (tsProxy.isStarted()) {
+                    actualUrl = tsProxy.getLocalUrl();
+                    mLiveTsProxy = tsProxy;
+                    android.util.Log.i("BiliPlayer", "live HLS-TS proxy active");
+                }
+                if (mLiveTsProxy == null) {
+                    // 代理起不来（端口/线程异常）：直接喂 m3u8 交给 IJK；
+                    // 系统解码器解不了 HLS（API<14 无 HTTPLiveSource）。
+                    decoderType = DECODER_IJK_SOFT;
+                    Toast.makeText(this, "直播 TS 代理失败，使用内置播放器",
+                            Toast.LENGTH_LONG).show();
+                }
+            } else if (mDashTsEnabled && decoderType == DECODER_SYSTEM
+                    && audioUrl != null && audioUrl.length() > 0) {
+                // DASH 双轨：fMP4 转 TS 流，系统解码器经 MPEG2TSExtractor 播放。
+                // prepare() 会做网络请求（拉 moov/sidx），必须离开主线程
+                //（NetworkOnMainThreadException）；串行后台线程 + join，
+                // 保持本方法后续逻辑的同步时序不变。
+                final tv.biliclassic.util.DashTsProxy tsProxy =
+                        new tv.biliclassic.util.DashTsProxy(
+                                videoUrl, audioUrl, mProxyDurationMs, proxyHeaders);
+                // 诊断 dump/tee（每帧双写外置存储）默认关闭，仅排查 PTS 问题时
+                // 临时在 DashTsProxy 里打开；常开会把播放限速到闪存写带宽。
+                Thread prepThread = new Thread(new Runnable() {
+                    public void run() {
+                        if (tsProxy.prepare() ) {
+                            try {
+                                tsProxy.start();
+                            } catch (IOException e) {
+                                android.util.Log.w("BiliPlayer", "DashTsProxy start failed", e);
+                            }
+                        }
+                    }
+                }, "DashTsPrepare");
+                prepThread.start();
+                try {
+                    prepThread.join();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                if (tsProxy.isStarted()) {
+                    actualUrl = tsProxy.getLocalUrl();
+                    mDashTsProxy = tsProxy;
+                    mDashTsPositionBaseMs = 0L;
+                    // sidx 参考表给出真实时长：修 UI 时长 00:00（MPEG2TSExtractor
+                    // 对无界流时长解析不可靠，实测出负值 -140462710ms）
+                    long sidxMs = tsProxy.getSidxDurationMs();
+                    if (sidxMs > 0 && (mProxyDurationMs <= 0 || mProxyDurationMs > sidxMs)) {
+                        mProxyDurationMs = sidxMs;
+                    }
+                    // 无界 TS 无 EOS：代理写完全部分片后，等播放位置追上真实时长
+                    // 再模拟 onCompletion（NuPlayer 对 HTTP 流 EOS 不可靠，实测
+                    // 卡最后一帧；立即触发会撞上 recoverFromPrematureCompletion）
+                    tsProxy.setStreamEndListener(new tv.biliclassic.util.DashTsProxy.StreamEndListener() {
+                        public void onStreamEnd() {
+                            handler.post(new Runnable() {
+                                public void run() {
+                                    maybeFinishDashTsPlayback();
+                                }
+                            });
+                        }
+                    });
+                    android.util.Log.i("BiliPlayer", "DASH-TS transmux proxy active");
+                }
+                if (mDashTsProxy == null) {
+                    // 转封装不可用：回退 IJK 软解（老 Stagefright 解不了 fMP4）
+                    decoderType = DECODER_IJK_SOFT;
+                    Toast.makeText(this, "DASH 转封装失败，使用内置播放器", Toast.LENGTH_LONG).show();
+                }
             }
-            try {
-                actualUrl = localProxy.start();
-            } catch (IOException e) {
-                actualUrl = videoUrl;
+            // 直播 HLS-TS 成功走 LiveTsProxy 时跳过 LocalStreamProxy：它只做
+            // Range 透传，对 m3u8 文本会整段塞给 MPEG2TSExtractor 直接播坏。
+            // 失败回退时 actualUrl 保持 m3u8 原地址，交给 IJK（ffmpeg 有 HLS demuxer）。
+            boolean liveTsActive = mLiveTsProxy != null;
+            if (!liveTsActive && mDashTsProxy == null && !(isLiveStream && mLiveTsProxyRequested)) {
+                if (audioUrl != null && audioUrl.length() > 0) {
+                    localProxy = new LocalStreamProxy(videoUrl, audioUrl, mProxyDurationMs, proxyHeaders);
+                } else {
+                    localProxy = new LocalStreamProxy(videoUrl, proxyHeaders);
+                }
+                try {
+                    actualUrl = localProxy.start();
+                } catch (IOException e) {
+                    actualUrl = videoUrl;
+                }
             }
         }
 
@@ -2912,15 +3219,11 @@ public class BiliPlayerActivity extends Activity implements
             if (!ijkLoaded) {
                 android.util.Log.w("BiliPlayer", "IJK native 加载失败，回退到系统解码器");
                 decoderType = DECODER_SYSTEM;
-                if (DeviceUtils.needsNoVfpIjk()) {
-                    Toast.makeText(this, getString(R.string.ijk_legacy_need_pack), Toast.LENGTH_LONG).show();
-                } else {
-                    Toast.makeText(this, "内置播放器加载失败，使用系统解码器", Toast.LENGTH_LONG).show();
-                }
+                Toast.makeText(this, "内置播放器加载失败，使用系统解码器", Toast.LENGTH_LONG).show();
             }
         }
 
-        splitAudioEnabled = videoUrl != null
+        splitAudioEnabled = !isPlaybackBenchmark() && videoUrl != null
                 && decoderType == DECODER_IJK_SOFT
                 && DecoderSettingsActivity.isSplitAudioEnabled()
                 && (audioUrl == null || audioUrl.length() == 0);
@@ -2985,6 +3288,7 @@ public class BiliPlayerActivity extends Activity implements
             mediaPlayer.setOnErrorListener(this);
             mediaPlayer.setOnInfoListener(this);
             mediaPlayer.setOnBufferingUpdateListener(this);
+            mediaPlayer.setOnVideoSizeChangedListener(videoSizeListener);
 
             setDisplayOnPlayer();
 
@@ -3005,7 +3309,7 @@ public class BiliPlayerActivity extends Activity implements
 
         IjkMediaPlayer ijkPlayer;
         try {
-            if (SdkHelper.getSdkInt() <= 3 || DeviceUtils.needsNoVfpIjk()) {
+            if (usesRuntimeIjkLoader()) {
                 ijkPlayer = new IjkMediaPlayer(LEGACY_LIB_LOADER);
             } else {
                 ijkPlayer = new IjkMediaPlayer();
@@ -3024,9 +3328,9 @@ public class BiliPlayerActivity extends Activity implements
 
         boolean enableHardware = (decoderType == DECODER_IJK_HARD);
         ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec", enableHardware ? 1L : 0L);
-        if (SdkHelper.getSdkInt() <= 3) {
-            // Cupcake Surface buffers use RGB565; avoid an extra RGB32 conversion.
-            ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "overlay-format", "fcc-rv16");
+        String overlayFormat = resolveIjkOverlayFormat();
+        if (overlayFormat != null && overlayFormat.length() > 0) {
+            ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "overlay-format", overlayFormat);
         }
 
         if (enableHardware) {
@@ -3036,12 +3340,8 @@ public class BiliPlayerActivity extends Activity implements
             ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec-timeout", 10000L);
         }
 
-        ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "opensles",
-                DecoderSettingsActivity.isOpenSLESEnabled() ? 1L : 0L);
+        boolean openSLEnabled = DecoderSettingsActivity.isOpenSLESEnabled();
         int openslesBufferMs = DecoderSettingsActivity.getOpenSLESBufferMs();
-        if (openslesBufferMs >= 5 && openslesBufferMs <= 50) {
-            ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "opensles-buffer", (long) openslesBufferMs);
-        }
         int audioTrackBuffer = DecoderSettingsActivity.getAudioTrackBufferSize();
         if (audioTrackBuffer >= 512 && audioTrackBuffer <= 32768) {
             ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "audiotrack-buffer", (long) audioTrackBuffer);
@@ -3060,13 +3360,90 @@ public class BiliPlayerActivity extends Activity implements
                 DecoderSettingsActivity.isVideoDisabled() ? 1L : 0L);
         ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "an",
                 (splitAudioEnabled || DecoderSettingsActivity.isAudioDisabled()) ? 1L : 0L);
+        int benchMinFrames = getIntent().getIntExtra("bili_bench_min_frames", 0);
+        if (tv.biliclassic.BuildConfig.PLAYBACK_BENCHMARK
+                && benchMinFrames >= 2 && benchMinFrames <= 500) {
+            ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "min-frames", (long) benchMinFrames);
+        }
 
         int skipLoopFilter = DecoderSettingsActivity.getSkipLoopFilter();
         ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_CODEC, "skip_loop_filter", (long) skipLoopFilter);
         int skipFrame = DecoderSettingsActivity.getSkipFrame();
         ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_CODEC, "skip_frame", (long) skipFrame);
+        if (DecoderSettingsActivity.isAacFixedEnabled() || DeviceUtils.needsNoVfpIjk()) {
+            ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "audio-codec", "aac_fixed");
+        }
+        if (decoderType == DECODER_IJK_SOFT && DeviceUtils.isArmv6WithVfp()
+                && mCurrentQn > 0 && mCurrentQn <= Quality.Q360P) {
+            ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_CODEC, "threads", 1L);
+        }
+        final boolean playbackBenchmark = isPlaybackBenchmark();
+        final boolean startupBenchmark = playbackBenchmark
+                && getIntent().getBooleanExtra("bili_bench_startup", false);
+        final boolean largeStartupPreroll = tv.biliclassic.BuildConfig.PLAYBACK_BENCHMARK
+                && getIntent().getBooleanExtra("bili_bench_preroll", false);
+        final boolean legacySmoothStart = !playbackBenchmark && framedrop == 0
+                && mCurrentQn <= Quality.Q360P;
+        if (playbackBenchmark) {
+            final int benchQueue = getIntent().getIntExtra("bili_bench_pictq", 3);
+            openSLEnabled = getIntent().getBooleanExtra("bili_bench_opensles", false);
+            if (getIntent().getBooleanExtra("bili_bench_texture_ring", false)) {
+                ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "bench-texture-ring", 1L);
+            }
+            final String benchAudioCodec = getIntent().getStringExtra("bili_bench_audio_codec");
+            if (benchAudioCodec != null && ("aac".equals(benchAudioCodec)
+                    || "aac_fixed".equals(benchAudioCodec))) {
+                ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "audio-codec", benchAudioCodec);
+            }
+            String benchThreads = getIntent().getStringExtra("bili_bench_threads");
+            if ("auto".equals(benchThreads) || "1".equals(benchThreads)) {
+                ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_CODEC, "threads", benchThreads);
+            }
+            ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "overlay-format", "fcc-_es2");
+            if (!startupBenchmark) {
+                openslesBufferMs = 15;
+            }
+            ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "audiotrack-buffer", 12288L);
+            ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "framedrop", 0L);
+            ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "max-fps", 30L);
+            ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "video-pictq-size",
+                    Math.max(3, Math.min(benchQueue, 8)));
+            ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "vn", 0L);
+            ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "an", 0L);
+            ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_CODEC, "skip_loop_filter", 48L);
+            ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_CODEC, "skip_frame", -16L);
+            mSeekWhenPrepared = 0;
+        }
 
-        ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "start-on-prepared", 1L);
+        mNativeStartupPreroll = decoderType == DECODER_IJK_SOFT && DeviceUtils.isArmv6WithVfp()
+                && !isLiveStream
+                && (legacySmoothStart || (mSeekWhenPrepared == 0 && (startupBenchmark || largeStartupPreroll)))
+                && (startupBenchmark || "fcc-_es2".equals(overlayFormat));
+        if (mNativeStartupPreroll) {
+            // Warm the legacy GLES renderer and queue decoded frames before starting the audio sink.
+            // A resume already decodes from the preceding keyframe; a short
+            // runway is enough to warm the output without adding a full second.
+            long prerollFrames = largeStartupPreroll ? 60L : 31L;
+            ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "video-pictq-size",
+                    largeStartupPreroll ? 64L : prerollFrames + 1L);
+            ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "video-preroll-frames", prerollFrames);
+        }
+        ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "opensles", openSLEnabled ? 1L : 0L);
+        if (openslesBufferMs >= 5 && openslesBufferMs <= 50) {
+            ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "opensles-buffer", (long) openslesBufferMs);
+        }
+        if (DeviceUtils.isArmv6WithVfp()) {
+            android.util.Log.d("BiliPlaybackStats", "skipFrame=" + (playbackBenchmark ? -16 : skipFrame)
+                    + " framedrop=" + (playbackBenchmark ? 0 : framedrop)
+                    + " loopFilter=" + (playbackBenchmark ? 48 : skipLoopFilter)
+                    + " overlay=" + (playbackBenchmark ? "fcc-_es2" : overlayFormat)
+                    + " openSL=" + openSLEnabled
+                    + " openSLMs=" + openslesBufferMs + " audioTrackBytes=" + (playbackBenchmark ? 12288 : audioTrackBuffer));
+        }
+        mStartWithOpeningDanmaku = mLoadingOverlay != null && mDanmakuManager != null
+                && mDanmakuManager.supportsOpeningFrame();
+        ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "start-on-prepared",
+                mStartWithOpeningDanmaku ? 0L : 1L);
         if (mSeekWhenPrepared > 0) {
             ijkPlayer.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "seek-at-start",
                     (long) mSeekWhenPrepared);
@@ -3153,6 +3530,7 @@ public class BiliPlayerActivity extends Activity implements
         mediaPlayer.setOnErrorListener(this);
         mediaPlayer.setOnInfoListener(this);
         mediaPlayer.setOnBufferingUpdateListener(this);
+        mediaPlayer.setOnVideoSizeChangedListener(videoSizeListener);
 
         setDisplayOnPlayer();
 
@@ -3172,7 +3550,7 @@ public class BiliPlayerActivity extends Activity implements
 
     @Override
     public void surfaceCreated(SurfaceHolder holder) {
-        if (mRendererType == RENDERER_TEXTUREVIEW) return;
+        if (holder != surfaceHolder) return;
         surfaceReady = true;
         if (decoderType == DECODER_SYSTEM && SdkHelper.getSdkInt() < 14) {
             holder.setType(SurfaceHolder.SURFACE_TYPE_PUSH_BUFFERS);
@@ -3209,13 +3587,13 @@ public class BiliPlayerActivity extends Activity implements
 
     @Override
     public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
-        if (mRendererType == RENDERER_TEXTUREVIEW) return;
+        if (holder != surfaceHolder) return;
         setDisplayOnPlayer();
     }
 
     @Override
     public void surfaceDestroyed(SurfaceHolder holder) {
-        if (mRendererType == RENDERER_TEXTUREVIEW) return;
+        if (holder != surfaceHolder) return;
         surfaceReady = false;
         if (mediaPlayer != null && !(decoderType == DECODER_SYSTEM && SdkHelper.getSdkInt() < 14)) {
             if (isPrepared) {
@@ -3228,7 +3606,17 @@ public class BiliPlayerActivity extends Activity implements
 
     @Override
     public void onPrepared(IMediaPlayer mp) {
+        android.util.Log.i("BiliPlayer", "onPrepared: mp=" + (mp == null ? "null"
+                : Integer.toHexString(System.identityHashCode(mp)))
+                + " mediaPlayer=" + (mediaPlayer == null ? "null"
+                : Integer.toHexString(System.identityHashCode(mediaPlayer)))
+                + " dashTsTarget=" + mDashTsSeekTargetMs);
+        if (mp != mediaPlayer) return;
         isPrepared = true;
+        if (deferPlaybackHistory()) {
+            // Keep the loading cover, but stop invalidating it during decoder warm-up.
+            stopLoadingAnimation();
+        }
         if (mGestureController != null) mGestureController.setPrepared(true);
         markLoadingStep2Done();
         showBuffering(false);
@@ -3240,6 +3628,14 @@ public class BiliPlayerActivity extends Activity implements
         setDisplayOnPlayer();
 
         mDuration = (int) mp.getDuration();
+        // DASH-TS is restarted at each app-level seek. The extractor reports
+        // only the restarted stream's remaining/estimated duration, not the
+        // media's full duration. sidx remains authoritative for the UI.
+        if (mDashTsProxy != null && mProxyDurationMs > 0) {
+            android.util.Log.i("BiliPlayer", "duration fix: extractor=" + mDuration
+                    + " -> sidx=" + mProxyDurationMs);
+            mDuration = (int) mProxyDurationMs;
+        }
         if (seekBar != null && !isLiveStream) {
             seekBar.setMax(1000);
             seekBar.setEnabled(mDuration > 0);
@@ -3249,6 +3645,46 @@ public class BiliPlayerActivity extends Activity implements
         }
 
         int initialTarget = mSeekWhenPrepared;
+        // DashTs proxy seek: the reconnected stream is already rebased to the
+        // target time (proxy muxes from the seek segment, PTS offset applied).
+        // No seekTo is needed; restore display, clear seek state, resume.
+        if (mDashTsSeekTargetMs > 0) {
+            long target = mDashTsSeekTargetMs;
+            mDashTsSeekTargetMs = 0L;
+            mDashTsPositionBaseMs = mDashTsProxy != null
+                    ? mDashTsProxy.getActiveStartMs() : target;
+            handler.removeCallbacks(mSeekTimeout);
+            mSeekPending = false;
+            // Queue-behind support: another seek arrived while reconnecting.
+            long queued = mQueuedSeekTarget;
+            mQueuedSeekTarget = -1L;
+            mSubtitleSeekUntil = 0;
+            mSubtitleCursor = -1;
+            refreshSubtitleSchedule();
+            mSeekDisplayTarget = target;
+            mSeekDisplayHoldUntil = android.os.SystemClock.elapsedRealtime() + 2500L;
+            mLastKnownPosition = (int) target;
+            if (seekBar != null && mDuration > 0) {
+                seekBar.setProgress((int) (1000L * target / mDuration));
+            }
+            if (tvCurrentTime != null) tvCurrentTime.setText(formatTime((int) target));
+            android.util.Log.i("BiliPlayer", "DashTs seek reconnect prepared at " + target);
+            boolean shouldResumeAfterDashTsSeek = mWasPlayingBeforeDashTsSeek || mStartAfterSeek;
+            mWasPlayingBeforeDashTsSeek = false;
+            if (shouldResumeAfterDashTsSeek) {
+                startPlayerAndRefresh(mp, true);
+            } else {
+                // Paused seek: stay paused; extractor position reports the
+                // rebased time already.
+                updateTimeDisplay();
+                updatePlayPauseButton();
+            }
+            setupNfcSync();
+            if (queued >= 0L && queued != target) {
+                seekVideo(queued);
+            }
+            return;
+        }
         if (initialTarget > 0 && mDuration > 0 && initialTarget <= mDuration) {
             mSeekDisplayTarget = initialTarget;
             mSeekDisplayHoldUntil = android.os.SystemClock.elapsedRealtime() + 2500L;
@@ -3268,7 +3704,9 @@ public class BiliPlayerActivity extends Activity implements
         mInitialSeekAccurateDone = false;
         mInitialSeekVideoRendered = false;
         if (mInitialSeekHold) {
-            try { mp.setVolume(0f, 0f); } catch (Throwable ignored) {}
+            if (!mNativeStartupPreroll) {
+                try { mp.setVolume(0f, 0f); } catch (Throwable ignored) {}
+            }
             handler.postDelayed(mInitialSeekTimeout, 5000L);
         }
         if (mGestureController != null) {
@@ -3278,15 +3716,47 @@ public class BiliPlayerActivity extends Activity implements
         // 获取视频尺寸
         videoWidth = mp.getVideoWidth();
         videoHeight = mp.getVideoHeight();
+        if (mRendererType == RENDERER_TEXTUREVIEW) {
+            configureTextureViewBufferSize(PlayerCompat.getSurfaceTexture(videoView));
+            setDisplayOnPlayer();
+        }
+        videoDisplayAspectRatio = videoHeight > 0
+                ? displayAspectRatio(videoWidth, videoHeight, mp.getVideoSarNum(), mp.getVideoSarDen()) : 0;
 
         // 竖屏视频切竖屏
         if (VideoAspectRatioHelper.isPortraitVideo(videoWidth, videoHeight)) {
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+        } else if (autoRotation) {
+            // 横屏视频：应用旋转设置（portraitRotation 开启时允许竖持横屏视频）。
+            // 之前 applyAutoRotation 只在设置面板勾选时调用，重进播放页后
+            // 设置虽已持久化但方向仍锁在 manifest 的 sensorLandscape（用户反馈
+            // "允许旋转至竖屏首次设置生效，重进不生效"），此处补上按当前设置应用。
+            applyAutoRotation();
+        }
+
+        boolean requestSharedBenchmark = isPlaybackBenchmark()
+                && "timeline-shared".equals(getIntent().getStringExtra("bili_bench_surface"));
+        boolean requestSharedByPolicy = !isPlaybackBenchmark()
+                && !getIntent().getBooleanExtra("bili_disable_shared_surface", false)
+                && !"0".equals(getSystemProperty("persist.biliclassic.bt5.shared", "1"));
+        boolean supportsSharedDanmaku = mp instanceof IjkMediaPlayer
+                && decoderType == DECODER_IJK_SOFT
+                && mRendererType == RENDERER_SURFACEVIEW
+                && tv.biliclassic.util.CpuAbi.isLegacyArm()
+                && DeviceUtils.getSdkInt() >= 8
+                && LegacyGles2Probe.isAvailable()
+                && usesLegacyGles2Surface();
+        if ((requestSharedBenchmark || requestSharedByPolicy)
+                && supportsSharedDanmaku && mDanmakuManager != null
+                && !mDanmakuManager.attachSharedDanmaku((IjkMediaPlayer) mp)) {
+            android.util.Log.i("BT-5", "Shared Surface not attached; retaining independent overlay");
         }
 
         // TextureView 不需要 adjustVideoSize
         if (mRendererType != RENDERER_TEXTUREVIEW) {
             adjustVideoSize();
+        } else {
+            applyAspectRatio(currentAspectRatio);
         }
         updateTopBarForOrientation();
 
@@ -3300,21 +3770,25 @@ public class BiliPlayerActivity extends Activity implements
                 && mSeekWhenPrepared <= mDuration) {
             mSeekDisplayTarget = mSeekWhenPrepared;
             mSeekDisplayHoldUntil = android.os.SystemClock.elapsedRealtime() + 2500L;
-            if (mDanmakuManager != null) mDanmakuManager.seekTo(mSeekWhenPrepared);
             if (decoderType == DECODER_SYSTEM) {
-                try {
-                    mSeekPending = true;
-                    mSeekTarget = mSeekWhenPrepared;
-                    mStartAfterSeek = true;
-                    mp.seekTo(mSeekWhenPrepared);
-                    waitForInitialSeek = true;
-                } catch (Throwable ignored) {
-                    mStartAfterSeek = false;
-                }
+                mStartAfterSeek = true;
+                waitForInitialSeek = seekVideo(mSeekWhenPrepared);
             }
         }
         applyVideoScale(1.0f, 0, 0);
-        if (!waitForInitialSeek) {
+        if (mStartWithOpeningDanmaku && mDanmakuManager != null && mDanmakuManager.supportsOpeningFrame()) {
+            final OpeningPlayback opening = new OpeningPlayback(mp, mDanmakuManager);
+            mOpeningPlayback = opening;
+            handler.postDelayed(opening, OPENING_DANMAKU_TIMEOUT_MS);
+            opening.danmaku.prepareOpeningFrame(Math.max(0, initialTarget), new Runnable() {
+                @Override public void run() {
+                    if (mOpeningPlayback != opening || opening.ready) return;
+                    opening.hasOpeningFrame = true;
+                    opening.ready = true;
+                    opening.startIfReady();
+                }
+            });
+        } else if (!waitForInitialSeek) {
             startPlayerAndRefresh(mp, false);
         } else {
             isPlaying = false;
@@ -3350,11 +3824,6 @@ public class BiliPlayerActivity extends Activity implements
             mGestureController.setMaxScale(3.0f);
         }
 
-        mTextureViewConfigured = false;
-
-        if (!isLiveStream) {
-            handler.sendEmptyMessage(MSG_UPDATE_PROGRESS);
-        }
         handler.sendEmptyMessage(MSG_UPDATE_TIME);
         updateNetworkStatus();
 
@@ -3389,10 +3858,10 @@ public class BiliPlayerActivity extends Activity implements
 
     private void startPlayerAndRefresh(IMediaPlayer mp, boolean afterSeek) {
         mStartAfterSeek = false;
-        mSeekPending = false;
         try {
             mp.start();
             isPlaying = true;
+            mPlaybackCompleted = false;
         } catch (Throwable t) {
             isPlaying = false;
         }
@@ -3404,49 +3873,107 @@ public class BiliPlayerActivity extends Activity implements
         if (afterSeek || decoderType == DECODER_SYSTEM) {
             hideLoadingOverlay();
         }
-        if (mDanmakuManager != null) {
-            mDanmakuManager.onVideoStarted();
-            if (afterSeek) mDanmakuManager.resume();
-        }
+        syncDanmakuPlaybackState();
         if (mDanmakuContainer != null
                 && (mDanmakuManager == null || !mDanmakuManager.isTransparencyHidden())) {
             mDanmakuContainer.setVisibility(View.VISIBLE);
         }
         if (afterSeek) {
             updateTimeDisplay();
-            handler.sendEmptyMessage(MSG_UPDATE_PROGRESS);
         }
+        restartProgressUpdates();
     }
 
     @Override
     public void onSeekComplete(IMediaPlayer mp) {
-        long completedTarget = mSeekPending ? mSeekTarget : 0L;
+        if (mp != mediaPlayer || isFinishing()) return;
+        if (mSeekPending) finishVideoSeek(mp);
+    }
+
+    private void finishVideoSeek(IMediaPlayer mp) {
+        long completedTarget = mSeekTarget;
+        handler.removeCallbacks(mSeekTimeout);
         mSeekPending = false;
+        long queued = mQueuedSeekTarget;
+        mQueuedSeekTarget = -1L;
+        if (queued >= 0L && queued != completedTarget && seekVideo(queued)) return;
+        showBuffering(false);
+        if (mDanmakuManager != null) mDanmakuManager.alignAfterSeek();
+        mSubtitleSeekUntil = 0;
+        mSubtitleCursor = -1;
+        refreshSubtitleSchedule();
         if (completedTarget > 0) {
             mSeekDisplayTarget = completedTarget;
             mSeekDisplayHoldUntil = android.os.SystemClock.elapsedRealtime() + 2500L;
         }
+        if (!isPlaying && mPausedSeekTarget == completedTarget) mPausedSeekTarget = -1L;
         if (mStartAfterSeek) {
             startPlayerAndRefresh(mp, true);
             return;
         }
+        syncDanmakuPlaybackState();
         if (!mIsDragging) {
             seekSplitAudio((int) (completedTarget > 0 ? completedTarget : mp.getCurrentPosition()));
             updateTimeDisplay();
-            if (mDanmakuManager != null && isPlaying) {
-                mDanmakuManager.resume();
-            } else if (mDanmakuManager != null && !isPlaying) {
-                mDanmakuManager.pause();
-            }
         }
         if (tv.biliclassic.util.SdkHelper.getSdkInt() >= 9) {
             setupNfcSync();
         }
     }
 
+    /**
+     * DASH-TS 无界流写完后的完成检测：等播放位置追上 sidx 真实时长
+     *（-500ms 容差）再模拟 onCompletion；位置迟迟不动（解码器卡死/用户暂停）
+     * 由 30s 上限兜底退出。期间用户 seek/暂停会自然推迟判定。
+     */
+    private void maybeFinishDashTsPlayback() {
+        if (isFinishing() || mDashTsProxy == null || mediaPlayer == null || !isPrepared) return;
+        final long durationMs = mProxyDurationMs > 0 ? mProxyDurationMs : mDuration;
+        if (durationMs <= 0) {
+            // 没有可靠时长：直接完成（流已全部写完，无更多数据可播）
+            android.util.Log.i("BiliPlayer", "DASH-TS end: no duration, complete now");
+            onCompletion(mediaPlayer);
+            return;
+        }
+        final android.os.Handler h = handler;
+        final long[] attempts = new long[]{0};
+        final Runnable check = new Runnable() {
+            public void run() {
+                if (isFinishing() || mDashTsProxy == null || mediaPlayer == null || !isPrepared) return;
+                long pos = 0;
+                try {
+                    pos = getPlaybackPositionMs(mediaPlayer);
+                } catch (Throwable t) {
+                    pos = 0;
+                }
+                attempts[0]++;
+                if (pos + 500 >= durationMs || attempts[0] > 60) {
+                    android.util.Log.i("BiliPlayer", "DASH-TS end: pos=" + pos + "/" + durationMs
+                            + " attempts=" + attempts[0] + " -> complete");
+                    onCompletion(mediaPlayer);
+                    return;
+                }
+                h.postDelayed(this, 500);
+            }
+        };
+        h.post(check);
+    }
+
     @Override
     public void onCompletion(IMediaPlayer mp) {
+        if (mp != mediaPlayer || isFinishing()) return;
+        if (isPlaybackBenchmark()) {
+            android.util.Log.i("BiliBench", "playback completed");
+            finish();
+            return;
+        }
         if (recoverFromPrematureCompletion()) {
+            return;
+        }
+        flushLegacyPlaybackHistory();
+        if (tv.biliclassic.BuildConfig.PLAYBACK_BENCHMARK) {
+            android.util.Log.i("BiliBench", "normal playback completed");
+            finish();
             return;
         }
         if (getIntent().getBooleanExtra("_from_external_redirect", false)) {
@@ -3457,6 +3984,17 @@ public class BiliPlayerActivity extends Activity implements
         mLastPrematureCompletionPosition = -1;
         mLastKnownPosition = 0;
         isPlaying = false;
+        handler.removeMessages(MSG_UPDATE_SUBTITLE);
+        showSubtitleCue(-1);
+        // EOF 后 IJK 的 native audio callback 可能还在反复重启 AudioTrack。
+        // IJK 循环直接从完成态重启，不要先排入 pause 或 seek 命令。
+        boolean restartIjk = completionAction == COMPLETION_ACTION_LOOP && mp instanceof IjkMediaPlayer;
+        if (!restartIjk) {
+            try {
+                mp.pause();
+            } catch (Throwable ignored) {
+            }
+        }
         pauseSplitAudio();
         mPlaybackCompleted = true;
         updatePlayPauseButton();
@@ -3471,22 +4009,16 @@ public class BiliPlayerActivity extends Activity implements
 
         switch (completionAction) {
             case COMPLETION_ACTION_LOOP:
-                if (mediaPlayer != null) {
+                mSeekWhenPrepared = 0;
+                mPausedSeekTarget = -1L;
+                if (restartIjk) {
+                    // IJK start() from COMPLETED already seeks to zero and resumes decoding.
+                    if (mDanmakuManager != null) mDanmakuManager.alignAfterSeek();
+                    seekSplitAudio(0);
+                    startPlayerAndRefresh(mp, false);
+                } else {
                     mStartAfterSeek = true;
-                    mSeekPending = true;
-                    mSeekTarget = 0L;
-                    try {
-                        mediaPlayer.seekTo(0L);
-                    } catch (Throwable ignored) {
-                        mStartAfterSeek = false;
-                        try {
-                            mediaPlayer.start();
-                            isPlaying = true;
-                        } catch (Throwable ignored2) {
-                        }
-                    }
-                    if (mDanmakuManager != null) mDanmakuManager.seekTo(0L);
-                    updatePlayPauseButton();
+                    if (!seekVideo(0L)) startPlayerAndRefresh(mp, true);
                 }
                 break;
             case COMPLETION_ACTION_EXIT:
@@ -3513,6 +4045,8 @@ public class BiliPlayerActivity extends Activity implements
 
     @Override
     public boolean onError(IMediaPlayer mp, int what, int extra) {
+        if (mp != mediaPlayer || mExitCleanupDone || isFinishing()) return true;
+        cancelOpeningPlayback();
         showBuffering(false);
         mRebuffering = false;
         handler.removeCallbacks(mRebufferWatchdog);
@@ -3599,7 +4133,6 @@ public class BiliPlayerActivity extends Activity implements
     }
 
     private void cleanupAndRestart(int resumePositionMs) {
-        mHardwareDecodeRetryCount = 0;
         mRebuffering = false;
         handler.removeCallbacks(mRebufferWatchdog);
 
@@ -3616,6 +4149,17 @@ public class BiliPlayerActivity extends Activity implements
         if (localProxy != null) {
             localProxy.stop();
             localProxy = null;
+        }
+if (mDashTsProxy != null) {
+    mDashTsProxy.stop();
+    mDashTsProxy = null;
+}
+mDashTsSeekTargetMs = 0L;
+mWasPlayingBeforeDashTsSeek = false;
+mDashTsSeekThread = null;
+        if (mLiveTsProxy != null) {
+            mLiveTsProxy.stop();
+            mLiveTsProxy = null;
         }
 
         if (mDanmakuManager != null) {
@@ -3661,7 +4205,7 @@ public class BiliPlayerActivity extends Activity implements
 
         long position;
         try {
-            position = mediaPlayer.getCurrentPosition();
+            position = getPlaybackPositionMs(mediaPlayer);
         } catch (Exception e) {
             position = 0;
         }
@@ -3692,16 +4236,22 @@ public class BiliPlayerActivity extends Activity implements
 
     @Override
     public boolean onInfo(IMediaPlayer mp, int what, int extra) {
+        if (mp != mediaPlayer || isFinishing()) return false;
         switch (what) {
             case IMediaPlayer.MEDIA_INFO_BUFFERING_START:
+                mSubtitleBuffering = true;
+                syncDanmakuPlaybackState();
+                handler.removeMessages(MSG_UPDATE_SUBTITLE);
                 showBuffering(true);
-                if (mDanmakuManager != null && isPlaying) mDanmakuManager.pause();
                 break;
             case IMediaPlayer.MEDIA_INFO_BUFFERING_END:
-                showBuffering(false);
-                if (mDanmakuManager != null && isPlaying) mDanmakuManager.resume();
+                mSubtitleBuffering = false;
+                syncDanmakuPlaybackState();
+                refreshSubtitleSchedule();
+                if (!mRebuffering) showBuffering(false);
                 break;
             case IMediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START:
+                if (mp == mediaPlayer) refreshSubtitleSchedule();
                 mInitialSeekVideoRendered = true;
                 if (!mInitialSeekHold || mInitialSeekAccurateDone) {
                     if (mInitialSeekHold) finishInitialSeekHold();
@@ -3714,12 +4264,7 @@ public class BiliPlayerActivity extends Activity implements
                 if (mInitialSeekTarget > 0) {
                     int target = mInitialSeekTarget;
                     mInitialSeekTarget = 0;
-                    try {
-                        mSeekPending = true;
-                        mSeekTarget = target;
-                        mediaPlayer.seekTo(target);
-                    } catch (Throwable ignored) {
-                    }
+                    seekVideo(target);
                 }
                 break;
             case IMediaPlayer.MEDIA_INFO_MEDIA_ACCURATE_SEEK_COMPLETE:
@@ -3742,6 +4287,8 @@ public class BiliPlayerActivity extends Activity implements
 
         videoWidth = mediaPlayer.getVideoWidth();
         videoHeight = mediaPlayer.getVideoHeight();
+        videoDisplayAspectRatio = videoHeight > 0 ? displayAspectRatio(videoWidth, videoHeight,
+                mediaPlayer.getVideoSarNum(), mediaPlayer.getVideoSarDen()) : 0;
 
         if (videoWidth == 0 || videoHeight == 0) {
             handler.postDelayed(new Runnable() {
@@ -3798,7 +4345,7 @@ public class BiliPlayerActivity extends Activity implements
 
         // SurfaceView 用 LayoutParams
         float containerRatio = (float) containerWidth / containerHeight;
-        float videoRatio = (float) videoWidth / videoHeight;
+        float videoRatio = getVideoDisplayAspectRatio();
 
         float targetRatio = resolveTargetRatio(mode, videoRatio, containerRatio);
 
@@ -3821,6 +4368,7 @@ public class BiliPlayerActivity extends Activity implements
 
         if (targetWidth < 1) targetWidth = 1;
         if (targetHeight < 1) targetHeight = 1;
+        if (applySharedVideoRect(containerWidth, containerHeight, targetWidth, targetHeight, 0, 0)) return;
 
         FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) videoView.getLayoutParams();
         if (params == null) {
@@ -3840,8 +4388,74 @@ public class BiliPlayerActivity extends Activity implements
 
         if (mRendererType == RENDERER_SURFACEVIEW && surfaceHolder != null) {
             try {
-                surfaceHolder.setFixedSize(videoWidth, videoHeight);
+                if (usesLegacyGles2Surface()) {
+                    surfaceHolder.setSizeFromLayout();
+                } else {
+                    surfaceHolder.setFixedSize(videoWidth, videoHeight);
+                }
             } catch (Exception e) {}
+        }
+    }
+
+    private static void setBenchmarkCanvas(View view, int width) {
+        FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) view.getLayoutParams();
+        int height = width * 9 / 16;
+        if (params.width == width && params.height == height) return;
+        params.width = width;
+        params.height = height;
+        params.gravity = android.view.Gravity.CENTER;
+        view.setLayoutParams(params);
+    }
+
+    private boolean applySharedVideoRect(int canvasWidth, int canvasHeight, int videoWidth,
+                                         int videoHeight, float panX, float panY) {
+        if (mDanmakuManager == null || !mDanmakuManager.hasSharedDanmaku(mediaPlayer)) return false;
+        // Keep the physical surface full-size. Letterbox, stretch and zoom affect only the video quad.
+        FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) videoView.getLayoutParams();
+        if (params == null || params.width != ViewGroup.LayoutParams.MATCH_PARENT
+                || params.height != ViewGroup.LayoutParams.MATCH_PARENT) {
+            videoView.setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT, android.view.Gravity.CENTER));
+            if (surfaceHolder != null) surfaceHolder.setSizeFromLayout();
+        }
+        ((IjkMediaPlayer) mediaPlayer).setSharedVideoRect(
+                ((canvasWidth - videoWidth) * .5f + panX) / canvasWidth,
+                ((canvasHeight - videoHeight) * .5f + panY) / canvasHeight,
+                videoWidth / (float) canvasWidth, videoHeight / (float) canvasHeight);
+        return true;
+    }
+
+    private String resolveIjkOverlayFormat() {
+        String selected = DecoderSettingsActivity.getOverlayFormat();
+        if (!"auto".equals(selected)) return selected;
+
+        int sdk = SdkHelper.getSdkInt();
+        // The legacy IJK GLES2 path needs ANativeWindow, available from API 9.
+        // Overlay rendering is a GPU capability question: LegacyGles2Probe
+        // verifies real ES2 support by creating an EGL context, so devices
+        // without it (e.g. Adreno 130) fall through to the CPU formats below.
+        if (sdk >= 9 && decoderType == DECODER_IJK_SOFT && LegacyGles2Probe.isAvailable()) {
+            return "fcc-_es2";
+        }
+        return sdk < 14 ? "fcc-rv16" : null;
+    }
+
+    private boolean usesLegacyGles2Surface() {
+        String format = resolveIjkOverlayFormat();
+        return tv.biliclassic.util.CpuAbi.isLegacyArm()
+                && decoderType == DECODER_IJK_SOFT
+                && ("fcc-_es2".equals(format) || "fcc-gles2-rgba8888".equals(format)
+                    || "fcc-gles2-rgb565".equals(format));
+    }
+
+    private static String getSystemProperty(String key, String fallback) {
+        try {
+            Class<?> properties = Class.forName("android.os.SystemProperties");
+            Object value = properties.getMethod("get", String.class, String.class)
+                    .invoke(null, key, fallback);
+            return value instanceof String ? (String) value : fallback;
+        } catch (Throwable ignored) {
+            return fallback;
         }
     }
 
@@ -3872,7 +4486,6 @@ public class BiliPlayerActivity extends Activity implements
         if (inflated instanceof ViewGroup) {
             optionsMenuItems = (ViewGroup) inflated;
             optionsMenuItemPlayer = optionsMenuItems.findViewById(R.id.options_menu_item_player);
-            optionsMenuItemAudio = optionsMenuItems.findViewById(R.id.options_menu_item_audio);
             optionsMenuItemDanmaku = optionsMenuItems.findViewById(R.id.options_menu_item_danmaku);
             optionsMenuItemSubtitle = optionsMenuItems.findViewById(R.id.options_menu_item_subtitle);
             optionsMenuItemBlock = optionsMenuItems.findViewById(R.id.options_menu_item_block);
@@ -3899,14 +4512,6 @@ public class BiliPlayerActivity extends Activity implements
                     public void onClick(View v) {
                         hideOptionsMenu();
                         showPlayerOptionsPannel();
-                    }
-                });
-            }
-            if (optionsMenuItemAudio != null) {
-                optionsMenuItemAudio.setOnClickListener(new View.OnClickListener() {
-                    public void onClick(View v) {
-                        hideOptionsMenu();
-                        openAudioOnly();
                     }
                 });
             }
@@ -4055,6 +4660,18 @@ public class BiliPlayerActivity extends Activity implements
                 public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
                     commentSwipeEnabled = isChecked;
                     SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.COMMENT_SWIPE_ENABLE, isChecked);
+                }
+            });
+        }
+
+        final CheckBox hapticFeedbackCb = (CheckBox) panel.findViewById(
+                R.id.player_options_haptic_feedback);
+        if (hapticFeedbackCb != null) {
+            hapticFeedbackCb.setChecked(
+                    SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.HAPTIC_FEEDBACK, true));
+            hapticFeedbackCb.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+                public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                    SharedPreferencesUtil.putBoolean(SharedPreferencesUtil.HAPTIC_FEEDBACK, isChecked);
                 }
             });
         }
@@ -4297,6 +4914,7 @@ public class BiliPlayerActivity extends Activity implements
         if (mediaPlayer instanceof IjkMediaPlayer) {
             try {
                 ((IjkMediaPlayer) mediaPlayer).setSpeed(speed);
+                refreshSubtitleSchedule();
             } catch (Throwable t) {
             }
         }
@@ -4397,104 +5015,6 @@ public class BiliPlayerActivity extends Activity implements
                 })
                 .setNegativeButton("取消", null)
                 .show();
-    }
-
-    private void openAudioOnly() {
-        int position = 0;
-        if (mediaPlayer != null && isPrepared) {
-            try { position = (int) mediaPlayer.getCurrentPosition(); } catch (Throwable ignored) {}
-        }
-
-        String local = cachePath;
-        if (local != null && local.length() > 0 && new File(local).exists()) {
-            pauseForAudioOnly();
-            launchAudioPlayer(local, null, 0, position);
-            return;
-        }
-        if (audioUrl != null && audioUrl.length() > 0) {
-            pauseForAudioOnly();
-            launchAudioPlayer(audioUrl, videoUrl, mProxyDurationMs, position);
-            return;
-        }
-        if (videoUrl != null && (videoUrl.startsWith("http://") || videoUrl.startsWith("https://"))
-                && mAid > 0 && mCid > 0) {
-            pauseForAudioOnly();
-            final int startPosition = position;
-            new Thread(new Runnable() {
-                public void run() {
-                    String result = null;
-                    PlayerData data = new PlayerData();
-                    try {
-                        data.aid = mAid;
-                        data.cid = mCid;
-                        data.qn = mCurrentQn;
-                        data.type = PlayerData.TYPE_VIDEO;
-                        PlayerApi.getVideo(data, false, true);
-                        result = data.audioUrl;
-                    } catch (Throwable ignored) {
-                    }
-                    final String source = result;
-                    final String dataVideo = data.videoUrl;
-                    final long dataDuration = data.durationMs;
-                    runOnUiThread(new Runnable() {
-                        public void run() {
-                            if (source != null && source.length() > 0) {
-                                launchAudioPlayer(source, dataVideo, dataDuration, startPosition);
-                            } else {
-                                Toast.makeText(BiliPlayerActivity.this,
-                                        "无法获取音频", Toast.LENGTH_SHORT).show();
-                            }
-                        }
-                    });
-                }
-            }).start();
-            return;
-        }
-        if (videoUrl != null && videoUrl.length() > 0) {
-            pauseForAudioOnly();
-            launchAudioPlayer(videoUrl, null, 0, position);
-            return;
-        }
-        Toast.makeText(this, getString(R.string.video_file_missing), Toast.LENGTH_SHORT).show();
-    }
-
-    private void pauseForAudioOnly() {
-        try {
-            if (mediaPlayer != null && mediaPlayer.isPlaying()) {
-                mediaPlayer.pause();
-                isPlaying = false;
-                updatePlayPauseButton();
-            }
-        } catch (Throwable ignored) {
-        }
-        pauseSplitAudio();
-    }
-
-    private void launchAudioPlayer(String source, String videoUrl, long durationMs, int position) {
-        if (!source.startsWith("http://") && !source.startsWith("https://")) {
-            File file = new File(source);
-            if (file.exists()) source = Uri.fromFile(file).toString();
-        }
-        Intent intent = new Intent(this, AudioPlayerActivity.class);
-        intent.putExtra("audio_url", source);
-        if (videoUrl != null && videoUrl.length() > 0) {
-            intent.putExtra("video_url", videoUrl);
-            intent.putExtra("duration_ms", durationMs);
-        }
-        intent.putExtra("title", videoTitle);
-        intent.putExtra("agent", NetWorkUtil.USER_AGENT_WEB);
-        intent.putExtra("referer", "https://www.bilibili.com/");
-        String cookie = CookieGenerator.getCookieString(true);
-        if (cookie != null && cookie.length() > 0) {
-            intent.putExtra("cookie", cookie);
-        }
-        intent.putExtra("start_position", position);
-        try {
-            startActivity(intent);
-            finish();
-        } catch (Throwable t) {
-            Toast.makeText(this, getString(R.string.no_player_found), Toast.LENGTH_SHORT).show();
-        }
     }
 
     private void showMediaInfoDialog() {
@@ -4609,8 +5129,139 @@ public class BiliPlayerActivity extends Activity implements
         showControlsWithAutoHide();
     }
 
+    private void requestUserSeek(long position) {
+        if (mediaPlayer == null || !isPrepared || mDuration <= 0) {
+            return;
+        }
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (position == mLastUserSeekPosition && now - mLastUserSeekAt < 500L) {
+            return;
+        }
+        mLastUserSeekPosition = position;
+        mLastUserSeekAt = now;
+
+        if (!isPlaying) mPausedSeekTarget = position;
+        if (seekVideo(position) && tvCurrentTime != null) {
+            tvCurrentTime.setText(formatTime((int) position));
+        }
+    }
+
+    private boolean seekVideo(long position) {
+        // DASH-TS proxy: MediaPlayer.seekTo cannot work -- MPEG2TSExtractor
+        // has no duration/byte map, so NuPlayer never issues HTTP Range and
+        // instead scan-drops through the live stream (20+s on long videos).
+        // Instead: tell the proxy the target time, reset the player, and
+        // reconnect; the proxy restarts the mux at the target segment with
+        // PTS rebased to real media time, so no seekTo is needed at all.
+        if (mDashTsProxy != null && mDashTsProxy.isStarted() && position > 0) {
+            try {
+                int maxPos = mDuration > 0 ? mDuration : Integer.MAX_VALUE;
+                if (position < maxPos) {
+                    if (mDashTsSeekThread != null && mDashTsSeekThread.isAlive()) {
+                        // A reconnect is already in flight: queue behind it
+                        // (the prepared callback will pick this target up).
+                        mQueuedSeekTarget = position;
+                        return true;
+                    }
+                    mSeekPending = true;
+                    mSeekTarget = position;
+                    mDashTsSeekTargetMs = position;
+                    mWasPlayingBeforeDashTsSeek = isPlaying;
+                    syncDanmakuPlaybackState();
+                    holdSubtitleForSeek();
+                    showBuffering(true);
+                    handler.removeCallbacks(mSeekTimeout);
+                    handler.postDelayed(mSeekTimeout, 12000L);
+                    mDashTsSeekThread = new Thread(new Runnable() {
+                        public void run() {
+                            performDashTsSeek();
+                        }
+                    }, "DashTsSeek");
+                    mDashTsSeekThread.start();
+                    return true;
+                }
+            } catch (Throwable t) {
+                Log.w("BiliPlayer", "DashTs seek path failed, falling back", t);
+                // fall through to the legacy seekTo path
+            }
+        }
+        if (mSeekPending) {
+            // MediaPlayer callbacks have no request ID. Keep one seek in flight.
+            mQueuedSeekTarget = position;
+            return true;
+        }
+        mSeekPending = true;
+        mSeekTarget = position;
+        syncDanmakuPlaybackState();
+        holdSubtitleForSeek();
+        handler.postDelayed(mSeekTimeout, 8000L);
+        try {
+            mediaPlayer.seekTo(position);
+            return true;
+        } catch (Throwable e) {
+            Log.w("BiliPlayer", "Seek failed at " + position, e);
+            handler.removeCallbacks(mSeekTimeout);
+            mSeekPending = false;
+            mSubtitleSeekUntil = 0;
+            syncDanmakuPlaybackState();
+            refreshSubtitleSchedule();
+            return false;
+        }
+    }
+
+    private void performDashTsSeek() {
+        final long target = mDashTsSeekTargetMs;
+        tv.biliclassic.util.DashTsProxy proxy = mDashTsProxy;
+        IMediaPlayer mp = mediaPlayer;
+        if (proxy == null || mp == null || !proxy.isStarted()) {
+            handler.post(new Runnable() {
+                public void run() { finishVideoSeek(mediaPlayer); }
+            });
+            return;
+        }
+        try {
+            // Tell the proxy where to restart the mux; prefetch happens here
+            // (off the extractor sniff clock, network cost is invisible).
+            proxy.requestSeek(target);
+            // Reset + reconnect: onPrepared sees the stream already rebased to
+            // the target time (PTS offset = segment start), so no seekTo.
+            mp.reset();
+            // AndroidMediaPlayer.reset() wipes every listener (resetListeners).
+            // Re-register or MEDIA_PREPARED is never delivered and the seek
+            // timeout fires while the player sits prepared but idle.
+            mp.setOnPreparedListener(this);
+            mp.setOnCompletionListener(this);
+            mp.setOnSeekCompleteListener(this);
+            mp.setOnErrorListener(this);
+            mp.setOnInfoListener(this);
+            mp.setOnBufferingUpdateListener(this);
+            mp.setOnVideoSizeChangedListener(videoSizeListener);
+            mp.setDataSource(proxy.getLocalUrl() + "?b=" + target);
+            setDisplayOnPlayer();
+            mp.prepareAsync();
+            android.util.Log.i("BiliPlayer", "DashTs seek: reset+reconnect at "
+                    + target + "ms");
+        } catch (Throwable t) {
+            android.util.Log.w("BiliProxy", "DashTs seek reconnect failed", t);
+            handler.post(new Runnable() {
+                public void run() { finishVideoSeek(mediaPlayer); }
+            });
+        }
+    }
+
+    private void syncDanmakuPlaybackState() {
+        if (mDanmakuManager == null) return;
+        if (isPlaying && !mSubtitleBuffering && !mRebuffering && !mIsDragging
+                && !mSeekPending && !mStartAfterSeek && !mInitialSeekHold && mOpeningPlayback == null) {
+            mDanmakuManager.onVideoStarted();
+            mDanmakuManager.resume();
+        } else {
+            mDanmakuManager.pause();
+        }
+    }
+
     private void togglePlayPause() {
-        if (mediaPlayer == null) return;
+        if (mediaPlayer == null || (mOpeningPlayback != null && !mOpeningPlayback.started)) return;
 
         if (isPlaying) {
             mediaPlayer.pause();
@@ -4618,44 +5269,34 @@ public class BiliPlayerActivity extends Activity implements
             isPlaying = false;
             if (mDanmakuManager != null) mDanmakuManager.pause();
         } else {
+            if (mRebuffering) {
+                mRebuffering = false;
+                if (!mSubtitleBuffering) showBuffering(false);
+                syncDanmakuPlaybackState();
+                return;
+            }
             if (!isPrepared) {
                 try {
                     mediaPlayer.seekTo(0);
                 } catch (Exception e) {}
             } else if (mPlaybackCompleted) {
                 mPlaybackCompleted = false;
-                try {
-                    mediaPlayer.seekTo(0);
-                } catch (Exception e) {}
+                seekVideo(0L);
                 seekSplitAudio(0);
-                if (mDanmakuManager != null) mDanmakuManager.seekTo(0L);
             }
             isPrepared = true;
-            boolean pendingSeek = mSeekPending;
-            long pendingSeekTarget = mSeekTarget;
             long pausedSeekTarget = mPausedSeekTarget;
             mPausedSeekTarget = -1L;
             mediaPlayer.start();
             isPlaying = true;
-            if (pausedSeekTarget >= 0) {
-                try {
-                    mediaPlayer.seekTo(pausedSeekTarget);
-                } catch (Throwable ignored) {
-                }
-            } else if (pendingSeek) {
-                try {
-                    mediaPlayer.seekTo(pendingSeekTarget);
-                } catch (Throwable ignored) {
-                }
-            }
+            // Some old players do not apply a paused seek until start().
+            if (pausedSeekTarget >= 0 && !mSeekPending) seekVideo(pausedSeekTarget);
             startSplitAudioIfReady();
-            if (mDanmakuManager != null) mDanmakuManager.resume();
+            syncDanmakuPlaybackState();
         }
         updatePlayPauseButton();
 
-        if (isPlaying && !isLiveStream) {
-            handler.sendEmptyMessage(MSG_UPDATE_PROGRESS);
-        }
+        restartProgressUpdates();
     }
 
     private int getPlayerStatusBarHeight() {
@@ -4683,8 +5324,31 @@ public class BiliPlayerActivity extends Activity implements
         if (btnPlayPause != null) {
             btnPlayPause.setImageLevel(isPlaying ? 1 : 0);
         }
+        updateKeepScreenOn();
         if (mediaSessionHelper != null) {
             mediaSessionHelper.setPlaying(isPlaying);
+        }
+        refreshSubtitleSchedule();
+    }
+
+    /**
+     * 功耗优化：屏幕常亮按播放状态管理。播放与缓冲（含起播加载）保持常亮；
+     * 用户暂停、播完菜单、失去窗口焦点时释放，让系统按用户熄屏超时熄屏。
+     * 挂在 updatePlayPauseButton()（覆盖所有播放状态切换点）、showBuffering()
+     * （原生 BUFFERING_START/END）、缓冲看门狗（maybeRebuffer）与焦点变化
+     * （onWindowFocusChanged）上。
+     */
+    private void updateKeepScreenOn() {
+        boolean buffering = mRebuffering || mSubtitleBuffering || mLoadingOverlay != null;
+        boolean keep = (isPlaying || buffering) && !mPlaybackCompleted
+                && hasWindowFocus();
+        try {
+            if (keep) {
+                getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            } else if ((getWindow().getAttributes().flags & WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) != 0) {
+                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            }
+        } catch (Throwable ignored) {
         }
     }
 
@@ -4701,8 +5365,26 @@ public class BiliPlayerActivity extends Activity implements
                 });
     }
 
+    private void restartProgressUpdates() {
+        handler.removeMessages(MSG_UPDATE_PROGRESS);
+        if (mediaPlayer != null && isPrepared && isPlaying && !isLiveStream) {
+            handler.sendEmptyMessage(MSG_UPDATE_PROGRESS);
+        }
+    }
+
     private void updateProgress() {
         if (mediaPlayer != null && isPrepared && isPlaying && !isLiveStream) {
+            long now = android.os.SystemClock.uptimeMillis();
+            if (mediaPlayer instanceof IjkMediaPlayer && (isPlaybackBenchmark() || DeviceUtils.isArmv6WithVfp())
+                    && now - mLastPlaybackStatsTime >= 2000) {
+                mLastPlaybackStatsTime = now;
+                IjkMediaPlayer ijk = (IjkMediaPlayer) mediaPlayer;
+                android.util.Log.d("BiliPlaybackStats", "decodeFps=" + ijk.getVideoDecodeFramesPerSecond()
+                        + " outputFps=" + ijk.getVideoOutputFramesPerSecond()
+                        + " videoMinusAudioSeconds=" + ijk.getVideoAudioClockDifferenceSeconds()
+                        + " dropRate=" + ijk.getDropFrameRate()
+                        + " videoCacheMs=" + ijk.getVideoCachedDuration());
+            }
             updateTimeDisplay();
             syncSplitAudio();
             if (completionAction == COMPLETION_ACTION_LOOP
@@ -4724,8 +5406,24 @@ public class BiliPlayerActivity extends Activity implements
         if (mAid == 0 || mCid == 0) return;
         if (mLastReportProgress == progress) return;
         mLastReportProgress = progress;
-        tv.biliclassic.util.LocalHistoryStore.updateProgress(mAid, mCid, progress);
         reportHistoryStatic(this, mAid, mCid, progress);
+    }
+
+    private boolean deferPlaybackHistory() {
+        return decoderType == DECODER_IJK_SOFT && !isLiveStream && DeviceUtils.isArmv6WithVfp();
+    }
+
+    private void flushLegacyPlaybackHistory() {
+        if (!deferPlaybackHistory() || !isPrepared || mediaPlayer == null) return;
+        long position = mLastKnownPosition;
+        try {
+            long current = mediaPlayer.getCurrentPosition();
+            if (current > 0) position = current;
+        } catch (Exception ignored) {
+        }
+        if (position > 0 && position <= Integer.MAX_VALUE) {
+            reportHistory((int) position);
+        }
     }
 
     public static void reportHistoryStatic(final Context context, final long aid, final long cid, final int progressMs) {
@@ -4742,27 +5440,22 @@ public class BiliPlayerActivity extends Activity implements
         if (mSubtitleView == null || mOfflineMode || isLiveStream || mCid <= 0) {
             return;
         }
-        if (mSubtitleLan == null || mSubtitleLan.length() == 0) {
-            mSubtitleCues.clear();
-            mSubtitleList = null;
-            mSubtitleCid = -1;
-            mSubtitleCueIndex = -1;
-            mSubtitleView.setVisibility(View.GONE);
-            return;
-        }
+        if (mSubtitleLan.length() == 0 && !mPendingSubtitleMenu) return;
         if (mSubtitleLoading || mSubtitleCid == mCid) {
             return;
         }
         mSubtitleLoading = true;
+        final int request = ++mSubtitleRequest;
         final long aid = mAid;
         final long cid = mCid;
         final String lan = mSubtitleLan;
+        final JSONArray cachedList = mSubtitleList;
         new Thread(new Runnable() {
             @Override
             public void run() {
-                final JSONArray list = SubtitleApi.getSubtitleList(aid, cid);
-                final ArrayList<SubtitleCue> cues = new ArrayList<SubtitleCue>();
-                if (list != null) {
+                final JSONArray list = cachedList != null ? cachedList : SubtitleApi.getSubtitleList(aid, cid);
+                final ArrayList<SubtitleTimeline.Cue> cues = new ArrayList<SubtitleTimeline.Cue>();
+                if (list != null && lan.length() != 0) {
                     int index = chooseSubtitle(list, lan);
                     if (index >= 0) {
                         JSONObject item = list.optJSONObject(index);
@@ -4777,37 +5470,31 @@ public class BiliPlayerActivity extends Activity implements
                                 if (line == null) continue;
                                 String text = line.optString("content", "");
                                 if (text == null || text.trim().length() == 0) continue;
-                                SubtitleCue cue = new SubtitleCue();
-                                cue.from = (long) (line.optDouble("from", 0) * 1000.0d);
-                                cue.to = (long) (line.optDouble("to", 0) * 1000.0d);
-                                cue.text = text.trim();
-                                if (cue.to > cue.from) cues.add(cue);
+                                long from = (long) (line.optDouble("from", 0) * 1000.0d);
+                                long to = (long) (line.optDouble("to", 0) * 1000.0d);
+                                if (to > from) cues.add(new SubtitleTimeline.Cue(from, to, text.trim()));
                             }
                         }
                     }
                 }
-                Collections.sort(cues, new Comparator<SubtitleCue>() {
+                Collections.sort(cues, new Comparator<SubtitleTimeline.Cue>() {
                     @Override
-                    public int compare(SubtitleCue a, SubtitleCue b) {
+                    public int compare(SubtitleTimeline.Cue a, SubtitleTimeline.Cue b) {
                         return a.from < b.from ? -1 : (a.from > b.from ? 1 : 0);
                     }
                 });
+                final SubtitleTimeline timeline = new SubtitleTimeline(cues);
                 runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
+                        if (request != mSubtitleRequest || cid != mCid || !lan.equals(mSubtitleLan)
+                                || mExitCleanupDone || isFinishing()) return;
                         mSubtitleLoading = false;
                         mSubtitleList = list;
                         mSubtitleCid = cid;
-                        mSubtitleCues.clear();
-                        mSubtitleCues.addAll(cues);
-                        mSubtitleCueIndex = -1;
-                        if (mSubtitleView != null) {
-                            if (cues.isEmpty()) {
-                                mSubtitleView.setVisibility(View.GONE);
-                            } else {
-                                updateSubtitle(mediaPlayer == null ? 0 : mediaPlayer.getCurrentPosition());
-                            }
-                        }
+                        mSubtitleTimeline = timeline;
+                        mSubtitleCursor = -1;
+                        refreshSubtitleSchedule();
                         if (mPendingSubtitleMenu) {
                             mPendingSubtitleMenu = false;
                             if (list != null && list.length() > 0) {
@@ -4849,7 +5536,7 @@ public class BiliPlayerActivity extends Activity implements
     }
 
     private void showSubtitleMenu() {
-        if (mSubtitleView == null || mOfflineMode || isLiveStream) {
+        if (mSubtitleView == null || mOfflineMode || isLiveStream || mCid <= 0) {
             Toast.makeText(this, getString(R.string.player_subtitle_none), Toast.LENGTH_SHORT).show();
             return;
         }
@@ -4895,42 +5582,95 @@ public class BiliPlayerActivity extends Activity implements
                     @Override
                     public void onClick(android.content.DialogInterface dialog, int which) {
                         dialog.dismiss();
+                        if (choiceValues[which].equals(mSubtitleLan)) return;
                         mSubtitleLan = choiceValues[which];
                         SharedPreferencesUtil.putString("player_subtitle_lan", mSubtitleLan);
-                        mSubtitleCues.clear();
-                        mSubtitleCueIndex = -1;
-                        mSubtitleCid = -1;
-                        if (mSubtitleView != null) mSubtitleView.setVisibility(View.GONE);
+                        resetSubtitleTrack(false);
                         loadSubtitles();
                     }
                 })
                 .show();
     }
 
-    private void updateSubtitle(long currentMs) {
-        if (mSubtitleView == null) return;
-        if (mSubtitleLan == null || mSubtitleLan.length() == 0 || mSubtitleCues.isEmpty()) {
-            if (mSubtitleView.getVisibility() != View.GONE) {
-                mSubtitleView.setVisibility(View.GONE);
-            }
-            mSubtitleCueIndex = -1;
+    private void resetSubtitleTrack(boolean discardList) {
+        ++mSubtitleRequest;
+        mSubtitleLoading = false;
+        mPendingSubtitleMenu = false;
+        mSubtitleCid = -1;
+        if (discardList) mSubtitleList = null;
+        mSubtitleTimeline = null;
+        mSubtitleCursor = -1;
+        handler.removeMessages(MSG_UPDATE_SUBTITLE);
+        showSubtitleCue(-1);
+    }
+
+    private void holdSubtitleForSeek() {
+        mSubtitleCursor = -1;
+        mSubtitleSeekUntil = android.os.SystemClock.uptimeMillis() + 2500L;
+        showSubtitleCue(-1);
+        refreshSubtitleSchedule();
+    }
+
+    private void refreshSubtitleSchedule() {
+        handler.removeMessages(MSG_UPDATE_SUBTITLE);
+        if (mSubtitleForeground && mSubtitleTimeline != null && mSubtitleTimeline.size() != 0
+                && mediaPlayer != null && isPrepared && !mExitCleanupDone && !isFinishing()) {
+            handler.sendEmptyMessage(MSG_UPDATE_SUBTITLE);
+        }
+    }
+
+    private void updateSubtitle() {
+        SubtitleTimeline timeline = mSubtitleTimeline;
+        IMediaPlayer player = mediaPlayer;
+        if (!mSubtitleForeground || timeline == null || player == null || !isPrepared
+                || mExitCleanupDone || isFinishing()) return;
+        if (mPlaybackCompleted) {
+            showSubtitleCue(-1);
             return;
         }
-        int index = -1;
-        for (int i = 0; i < mSubtitleCues.size(); i++) {
-            SubtitleCue cue = mSubtitleCues.get(i);
-            if (currentMs >= cue.from && currentMs < cue.to) {
-                index = i;
-                break;
-            }
-            if (cue.from > currentMs) {
-                break;
-            }
+
+        long remaining = mSubtitleSeekUntil - android.os.SystemClock.uptimeMillis();
+        if (remaining > 0) {
+            handler.sendEmptyMessageDelayed(MSG_UPDATE_SUBTITLE, remaining);
+            return;
         }
+        if (mSubtitleBuffering) {
+            // Some old/system players omit BUFFERING_END. Keep checking the player
+            // clock so CC cannot get stranded hidden after a brief rebuffer.
+            if (isPlaying) handler.sendEmptyMessageDelayed(MSG_UPDATE_SUBTITLE, 250L);
+            return;
+        }
+        if (mInitialSeekHold || mStartAfterSeek) return;
+
+        long position;
+        try {
+            // Use the player's media clock, not progress-bar seek previews or BT-5's video PTS.
+            position = getPlaybackPositionMs(player);
+        } catch (RuntimeException e) {
+            if (isPlaying) handler.sendEmptyMessageDelayed(MSG_UPDATE_SUBTITLE, 250);
+            return;
+        }
+        mSubtitleCursor = timeline.find(position, mSubtitleCursor);
+        SubtitleTimeline.Cue cue = mSubtitleCursor < timeline.size() ? timeline.get(mSubtitleCursor) : null;
+        boolean active = cue != null && cue.from <= position;
+        showSubtitleCue(active ? mSubtitleCursor : -1);
+        if (isPlaying && cue != null) {
+            float speed = 1f;
+            if (player instanceof IjkMediaPlayer) {
+                try { speed = ((IjkMediaPlayer) player).getSpeed(1f); }
+                catch (RuntimeException ignored) {}
+            }
+            long delay = SubtitleTimeline.nextDelay(position, active ? cue.to : cue.from, speed);
+            handler.sendEmptyMessageDelayed(MSG_UPDATE_SUBTITLE, delay);
+        }
+    }
+
+    private void showSubtitleCue(int index) {
+        if (mSubtitleView == null) return;
         if (index == mSubtitleCueIndex) return;
         mSubtitleCueIndex = index;
         if (index >= 0) {
-            mSubtitleView.setText(mSubtitleCues.get(index).text);
+            mSubtitleView.setText(mSubtitleTimeline.get(index).text);
             mSubtitleView.setVisibility(View.VISIBLE);
         } else {
             mSubtitleView.setVisibility(View.GONE);
@@ -5051,6 +5791,15 @@ public class BiliPlayerActivity extends Activity implements
         }
     }
 
+    /** Return the media timeline position, restoring the seek-restart base. */
+    private long getPlaybackPositionMs(IMediaPlayer player) {
+        long position = player.getCurrentPosition();
+        if (mDashTsProxy != null && mDashTsPositionBaseMs > 0) {
+            position += mDashTsPositionBaseMs;
+        }
+        return Math.max(0L, position);
+    }
+
     private void updateTimeDisplay() {
         if (mediaPlayer == null || !isPrepared) return;
         if (mIsDragging || (mGestureController != null && mGestureController.isGestureSeeking())) return;
@@ -5060,7 +5809,7 @@ public class BiliPlayerActivity extends Activity implements
             if (mSeekPending) {
                 current = mSeekTarget;
             } else {
-                current = mStartAfterSeek ? mLastKnownPosition : mediaPlayer.getCurrentPosition();
+                current = mStartAfterSeek ? mLastKnownPosition : getPlaybackPositionMs(mediaPlayer);
                 if (mSeekDisplayTarget > 0 && !mSeekPending) {
                     if (current > 1000L) {
                         mSeekDisplayTarget = 0;
@@ -5069,10 +5818,7 @@ public class BiliPlayerActivity extends Activity implements
                     }
                 }
             }
-            long duration = mediaPlayer.getDuration();
-            if (duration <= 0) {
-                duration = mDuration;
-            }
+            long duration = mDuration > 0 ? mDuration : mediaPlayer.getDuration();
             if (current > 0) {
                 mLastKnownPosition = (int) current;
                 if (mLastPrematureCompletionPosition >= 0
@@ -5081,14 +5827,17 @@ public class BiliPlayerActivity extends Activity implements
                     mPrematureCompletionRetries = 0;
                 }
             }
+            // Keep the displayed position and the next swipe's starting point
+            // in sync even while the controls are hidden.
             if (seekBar != null && duration > 0) {
                 int progress = (int) (1000L * current / duration);
                 if (progress < 0) progress = 0;
                 if (progress > 1000) progress = 1000;
-                seekBar.setProgress(progress);
+                if (seekBar.getProgress() != progress) seekBar.setProgress(progress);
             }
             if (tvCurrentTime != null) {
-                tvCurrentTime.setText(formatTime((int) current));
+                String time = formatTime((int) current);
+                if (!time.contentEquals(tvCurrentTime.getText())) tvCurrentTime.setText(time);
             }
 
             if (mediaSessionHelper != null) {
@@ -5096,10 +5845,11 @@ public class BiliPlayerActivity extends Activity implements
             }
 
             int progressMs = (int) current;
-            if (progressMs >= 0 && progressMs % 5000 < 250) {
+            // Legacy single-core decoding shares its CPU with history encryption
+            // and HTTPS. Save on pause, part change, exit or completion instead.
+            if (!deferPlaybackHistory() && progressMs >= 0 && progressMs % 5000 < 250) {
                 reportHistory(progressMs);
             }
-            updateSubtitle(current);
         } catch (Exception e) {}
     }
 
@@ -5158,22 +5908,25 @@ public class BiliPlayerActivity extends Activity implements
             if (mRebuffering) {
                 if (eof || ahead >= PF_RESUME_AHEAD_BYTES) {
                     mRebuffering = false;
-                    showBuffering(false);
                     try { mediaPlayer.start(); } catch (Exception e) { return; }
                     isPlaying = true;
+                    if (!mSubtitleBuffering) showBuffering(false);
                     updatePlayPauseButton();
-                    if (mDanmakuManager != null) mDanmakuManager.resume();
-                    handler.sendEmptyMessage(MSG_UPDATE_PROGRESS);
+                    syncDanmakuPlaybackState();
+                    restartProgressUpdates();
+                } else {
+                    // 缓冲等待期间保持常亮，状态可能已变化，重新评估
+                    updateKeepScreenOn();
                 }
                 return;
             }
             if (isPlaying && !eof && ahead <= PF_PAUSE_AHEAD_BYTES) {
                 mRebuffering = true;
+                syncDanmakuPlaybackState();
                 showBuffering(true);
                 try { mediaPlayer.pause(); } catch (Exception e) {}
                 isPlaying = false;
                 updatePlayPauseButton();
-                if (mDanmakuManager != null) mDanmakuManager.pause();
             }
         } catch (Throwable t) {
         }
@@ -5191,6 +5944,7 @@ public class BiliPlayerActivity extends Activity implements
         } else {
             hideBufferingFrame();
         }
+        updateKeepScreenOn();
     }
 
     private void ensureBufferingSnapshot(FrameLayout container) {
@@ -5253,19 +6007,23 @@ public class BiliPlayerActivity extends Activity implements
             hideControls();
             return;
         }
-        if (topBar != null) topBar.setVisibility(View.VISIBLE);
-        if (bottomBar != null) bottomBar.setVisibility(View.VISIBLE);
-        if (btnBack != null) btnBack.setVisibility(View.VISIBLE);
-        updateNetworkStatus();
+        if (!controlsVisible) {
+            if (!isLiveStream && !mPlaybackCompleted) updateTimeDisplay();
+            if (topBar != null) topBar.setVisibility(View.VISIBLE);
+            if (bottomBar != null) bottomBar.setVisibility(View.VISIBLE);
+            if (btnBack != null) btnBack.setVisibility(View.VISIBLE);
+            updateNetworkStatus();
+        }
         controlsVisible = true;
         handler.removeMessages(MSG_HIDE_CONTROLS);
         handler.sendEmptyMessageDelayed(MSG_HIDE_CONTROLS, CONTROL_HIDE_DELAY);
     }
 
     private void hideControls() {
-        if (topBar != null) topBar.setVisibility(View.GONE);
-        if (bottomBar != null) bottomBar.setVisibility(View.GONE);
-        if (btnBack != null) btnBack.setVisibility(View.GONE);
+        int hidden = usesLegacyGles2Surface() ? View.INVISIBLE : View.GONE;
+        if (topBar != null) topBar.setVisibility(hidden);
+        if (bottomBar != null) bottomBar.setVisibility(hidden);
+        if (btnBack != null) btnBack.setVisibility(hidden);
         hideOptionsMenu();
         if (mQualityManager != null) mQualityManager.hideQualityList();
         controlsVisible = false;
@@ -5291,36 +6049,22 @@ public class BiliPlayerActivity extends Activity implements
 
     private Bitmap loadCoverBitmap(String urlStr) {
         if (urlStr == null || urlStr.length() == 0) return null;
-        HttpURLConnection conn = null;
-        InputStream is = null;
+        File file = ImageLoader.downloadVerifiedFile(urlStr, getCacheDir(), 8000, 8 * 1024 * 1024);
+        if (file == null) return null;
         try {
-            URL url = new URL(urlStr);
-            conn = (HttpURLConnection) url.openConnection();
-            NetWorkUtil.applySSLCompat(conn, urlStr);
-            conn.setConnectTimeout(8000);
-            conn.setReadTimeout(8000);
-            conn.setRequestProperty("User-Agent", NetWorkUtil.USER_AGENT_WEB);
-            conn.connect();
-            is = new java.io.BufferedInputStream(conn.getInputStream(), 8192);
-
-            // 老设备（Android 2.x）bitmap 堆预算极小（4~16MB），大封面按原始
-            // 尺寸解码会直接 "bitmap size exceeds VM budget"。封面只用于媒体
-            // 通知小图，目标最长边 <=256px：两阶段解码计算采样率，
-            // OutOfMemoryError 时逐级加倍采样重试。
-            byte[] data = readAllBytes(is, 8 * 1024 * 1024);
-            if (data == null) return null;
-
+            // Preserve sampling for the small notification artwork on legacy devices.
+            String path = file.getAbsolutePath();
             BitmapFactory.Options opts = new BitmapFactory.Options();
             opts.inJustDecodeBounds = true;
-            BitmapFactory.decodeByteArray(data, 0, data.length, opts);
-
+            BitmapFactory.decodeFile(path, opts);
+            if (opts.outWidth <= 0 || opts.outHeight <= 0) return null;
             opts.inJustDecodeBounds = false;
             opts.inSampleSize = computeCoverInSampleSize(opts, 256);
             opts.inPreferredConfig = Bitmap.Config.RGB_565;
 
             while (true) {
                 try {
-                    return BitmapFactory.decodeByteArray(data, 0, data.length, opts);
+                    return BitmapFactory.decodeFile(path, opts);
                 } catch (OutOfMemoryError e) {
                     if (opts.inSampleSize >= 32) return null;
                     opts.inSampleSize *= 2;
@@ -5329,23 +6073,8 @@ public class BiliPlayerActivity extends Activity implements
         } catch (Throwable t) {
             return null;
         } finally {
-            if (is != null) { try { is.close(); } catch (Exception ignored) {} }
-            if (conn != null) conn.disconnect();
+            file.delete();
         }
-    }
-
-    /** 读满整个流（带大小上限），便于两阶段解码复用同一份字节 */
-    private static byte[] readAllBytes(InputStream is, int maxLen) throws IOException {
-        java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream(16384);
-        byte[] buf = new byte[8192];
-        int n;
-        while ((n = is.read(buf)) != -1) {
-            bos.write(buf, 0, n);
-            if (bos.size() > maxLen) {
-                throw new IOException("cover too large");
-            }
-        }
-        return bos.toByteArray();
     }
 
     /** 计算封面采样率：缩到最长边约等于 target 后不再加档 */
@@ -5514,21 +6243,44 @@ public class BiliPlayerActivity extends Activity implements
     }
 
     @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        // 设置/选项等对话框、PopupWindow 会抢走窗口焦点，系统随之恢复导航栏；
+        // 焦点回到播放器后立即重新隐藏（部分 ROM 不会自动恢复沉浸模式）。
+        if (hasFocus && SdkHelper.getSdkInt() >= 19 && !isFinishing()) {
+            handler.removeCallbacks(mRehideNavRunnable);
+            hideSystemUI();
+        }
+        // 焦点变化时重新评估屏幕常亮（面板/对话框停留期间允许熄屏）
+        updateKeepScreenOn();
+    }
+
+    @Override
     protected void onPause() {
         if (tv.biliclassic.util.SdkHelper.getSdkInt() >= 19) {
             tv.biliclassic.nfc.NfcSyncCompat.detachReader(this);
         }
         super.onPause();
-        if (isInMultiWindowModeCompat() || keepBackground) {
+        boolean multiWindow = isInMultiWindowModeCompat();
+        if (!multiWindow) {
+            mSubtitleForeground = false;
+            handler.removeMessages(MSG_UPDATE_SUBTITLE);
+        }
+        if (multiWindow || keepBackground) {
             return;
         }
-        if (mediaPlayer != null && isPlaying) {
-            mediaPlayer.pause();
+        if (mediaPlayer != null && (isPlaying || mPlaybackCompleted)) {
+            // 完成态也要 pause：IJK EOF 后可能还在重启 AudioTrack。
+            try {
+                mediaPlayer.pause();
+            } catch (Throwable ignored) {
+            }
             pauseSplitAudio();
             isPlaying = false;
             updatePlayPauseButton();
         }
         if (mDanmakuManager != null) mDanmakuManager.pause();
+        flushLegacyPlaybackHistory();
     }
 
     private boolean isInMultiWindowModeCompat() {
@@ -5548,6 +6300,9 @@ public class BiliPlayerActivity extends Activity implements
     @Override
     protected void onResume() {
         super.onResume();
+        mSubtitleForeground = true;
+        if (mOpeningPlayback != null) mOpeningPlayback.startIfReady();
+        refreshSubtitleSchedule();
         setupNfcSync();
         final View vv = videoView;
         if (vv == null || mRendererType != RENDERER_SURFACEVIEW || !isPrepared
@@ -5572,6 +6327,8 @@ public class BiliPlayerActivity extends Activity implements
     @Override
     protected void onStop() {
         super.onStop();
+        mSubtitleForeground = false;
+        handler.removeMessages(MSG_UPDATE_SUBTITLE);
         if (!isFinishing() && mediaPlayer != null && isPrepared) {
             try {
                 sPendingSeekPosition = (int) mediaPlayer.getCurrentPosition();
@@ -5579,13 +6336,8 @@ public class BiliPlayerActivity extends Activity implements
                 sPendingSeekPosition = 0;
             }
         }
-        if (isFinishing() && mDanmakuManager != null) {
-            mDanmakuManager.pause();
-            mDanmakuManager.release();
-            mDanmakuManager = null;
-        }
         if (isFinishing()) {
-            releasePlayer();
+            releasePlaybackForExit();
             return;
         }
         if (mRendererType == RENDERER_SURFACEVIEW) {
@@ -5646,6 +6398,14 @@ public class BiliPlayerActivity extends Activity implements
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        int key = event.getKeyCode();
+        if ((key == KeyEvent.KEYCODE_VOLUME_UP || key == KeyEvent.KEYCODE_VOLUME_DOWN)
+                && isPlaying && mGestureController != null && usesLegacyGles2Surface()) {
+            // Keep the volume indicator in the existing player window.
+            if (event.getAction() == KeyEvent.ACTION_DOWN)
+                mGestureController.adjustVolumeBySteps(key == KeyEvent.KEYCODE_VOLUME_UP ? 1 : -1);
+            return true;
+        }
         if (event.getKeyCode() == KeyEvent.KEYCODE_BACK && event.getAction() == KeyEvent.ACTION_DOWN) {
             // 评论覆盖层可见时，先关闭评论
             if (commentOverlay != null && commentOverlay.getVisibility() == View.VISIBLE) {
@@ -5739,8 +6499,31 @@ public class BiliPlayerActivity extends Activity implements
     }
 
     private void prepareForExit() {
+        flushLegacyPlaybackHistory();
         if (!mKeepPendingSeekForNextActivity) {
             sPendingSeekPosition = 0;
+        }
+        cancelOpeningPlayback();
+        pendingPrepare = false;
+        if (mRendererType == RENDERER_TEXTUREVIEW && mVideoSurface != null && mediaPlayer != null
+                && isPrepared && mLoadingOverlay == null) {
+            // Both views are part of the same window. Retain their last buffers for
+            // the exit transition and disconnect the producers only in onStop().
+            if (mDanmakuManager != null) mDanmakuManager.pause();
+            if (isPlaying || mPlaybackCompleted) {
+                try { mediaPlayer.pause(); } catch (Exception ignored) {}
+            }
+            pauseSplitAudio();
+            isPlaying = false;
+            if (isPlaybackBenchmark()) Log.i("BiliBench", "player exit retaining composed frame");
+            return;
+        }
+        releasePlaybackForExit();
+    }
+
+    private void releasePlaybackForExit() {
+        if (isPlaybackBenchmark() && (mediaPlayer != null || mDanmakuManager != null)) {
+            Log.i("BiliBench", "player exit releasing playback");
         }
         try {
             if (mediaPlayer != null) {
@@ -5764,6 +6547,7 @@ public class BiliPlayerActivity extends Activity implements
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        resetSubtitleTrack(true);
         if (tv.biliclassic.util.SdkHelper.getSdkInt() >= 9) {
             tv.biliclassic.nfc.NfcSyncHelper.detach(this);
         }
@@ -5772,6 +6556,17 @@ public class BiliPlayerActivity extends Activity implements
         if (localProxy != null) {
             localProxy.stop();
             localProxy = null;
+        }
+if (mDashTsProxy != null) {
+    mDashTsProxy.stop();
+    mDashTsProxy = null;
+}
+mDashTsSeekTargetMs = 0L;
+mWasPlayingBeforeDashTsSeek = false;
+mDashTsSeekThread = null;
+        if (mLiveTsProxy != null) {
+            mLiveTsProxy.stop();
+            mLiveTsProxy = null;
         }
         dismissAllPanels();
         if (mDanmakuManager != null) {
@@ -5807,6 +6602,8 @@ public class BiliPlayerActivity extends Activity implements
     }
 
     private void releasePlayer(boolean clearState) {
+        cancelOpeningPlayback();
+        mStartWithOpeningDanmaku = false;
         if (mFileInputStream != null) {
             try {
                 mFileInputStream.close();
@@ -5815,6 +6612,13 @@ public class BiliPlayerActivity extends Activity implements
         }
 
         mStartAfterSeek = false;
+        mSeekPending = false;
+        mQueuedSeekTarget = -1L;
+        handler.removeCallbacks(mSeekTimeout);
+        handler.removeCallbacks(mInitialSeekTimeout);
+        mInitialSeekHold = false;
+        mIsDragging = false;
+        mRebuffering = false;
         mPausedSeekTarget = -1L;
         mInitialSeekTarget = 0;
         releaseSplitAudio();
@@ -5824,10 +6628,26 @@ public class BiliPlayerActivity extends Activity implements
             localProxy.stop();
             localProxy = null;
         }
+if (mDashTsProxy != null) {
+    mDashTsProxy.stop();
+    mDashTsProxy = null;
+}
+mDashTsSeekTargetMs = 0L;
+mWasPlayingBeforeDashTsSeek = false;
+mDashTsSeekThread = null;
+        if (mLiveTsProxy != null) {
+            mLiveTsProxy.stop();
+            mLiveTsProxy = null;
+        }
 
         handler.removeMessages(MSG_UPDATE_PROGRESS);
         handler.removeMessages(MSG_HIDE_CONTROLS);
         handler.removeMessages(MSG_UPDATE_TIME);
+        handler.removeMessages(MSG_UPDATE_SUBTITLE);
+        mSubtitleSeekUntil = 0;
+        mSubtitleCursor = -1;
+        mSubtitleBuffering = false;
+        showSubtitleCue(-1);
 
         if (mediaPlayer != null) {
             try {
@@ -5858,6 +6678,14 @@ public class BiliPlayerActivity extends Activity implements
             isPlaying = false;
             if (mGestureController != null) mGestureController.setPrepared(false);
         }
+    }
+
+    private void cancelOpeningPlayback() {
+        OpeningPlayback opening = mOpeningPlayback;
+        if (opening == null) return;
+        mOpeningPlayback = null;
+        handler.removeCallbacks(opening);
+        opening.danmaku.cancelOpeningFrame();
     }
 
     private void updateTopBarForOrientation() {
@@ -5915,21 +6743,8 @@ public class BiliPlayerActivity extends Activity implements
                 }
             }
             updateTopBarForOrientation();
-            if (isPlaying && !isLiveStream) {
-                handler.removeMessages(MSG_UPDATE_PROGRESS);
-                handler.sendEmptyMessage(MSG_UPDATE_PROGRESS);
-            }
-            videoView.postDelayed(new Runnable() {
-                public void run() {
-                    applyAspectRatio(currentAspectRatio);
-                    // 屏幕旋转后重新应用缩放
-                    if (mGestureController != null) {
-                        applyVideoScale(mGestureController.getCurrentScale(),
-                                mGestureController.getTranslateX(),
-                                mGestureController.getTranslateY());
-                    }
-                }
-            }, 100);
+            restartProgressUpdates();
+            refreshVideoLayout();
         }
     }
     @Override

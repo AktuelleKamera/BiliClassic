@@ -436,9 +436,14 @@ public class LiveApi {
         }
     }
 
+    /** 系统解码器（与 SettingsActivity.DECODER_SYSTEM 同值；那边是 private）。 */
+    public static final int DECODER_SYSTEM = 0;
+
     /**
      * 选一个播放兼容性最好的流：优先 FLV（http_stream + flv，老设备 IJK 支持最好），
      * 找不到时返回第一个可用流。返回 {stream, format, codec} 下标，null 表示无可用流。
+     *
+     * 注意：FLV 地址只在开播期间有效，停播瞬间拉流会 404，属正常现象，勿据此删分支。
      */
     public static int[] pickPreferredStream(LivePlayInfo info) {
         if (info == null || info.playUrl == null || info.playUrl.stream == null) return null;
@@ -462,5 +467,61 @@ public class LiveApi {
             }
         }
         return first;
+    }
+
+    /**
+     * 系统解码器（MPEG2TSExtractor）专用选流：优先 http_hls + ts + avc
+     * （TS 分片可原样串联成一条无界 TS 流，无需转封装），其次 fmp4 + avc，
+     * 再退任意 http_hls，最后任意流。
+     * 返回 {stream, format, codec} 下标，null 表示无可用流。
+     */
+    public static int[] pickStreamForSystemDecoder(LivePlayInfo info) {
+        if (info == null || info.playUrl == null || info.playUrl.stream == null) return null;
+        int[] first = null;
+        int[] anyHlsAvc = null;
+        int[] fmp4Avc = null;
+        int[] tsAvc = null;
+        for (int s = 0; s < info.playUrl.stream.size(); s++) {
+            LivePlayInfo.ProtocolInfo p = info.playUrl.stream.get(s);
+            if (p == null || p.format == null) continue;
+            for (int f = 0; f < p.format.size(); f++) {
+                LivePlayInfo.Format fi = p.format.get(f);
+                if (fi == null || fi.codec == null || fi.codec.isEmpty()) continue;
+                for (int c = 0; c < fi.codec.size(); c++) {
+                    LivePlayInfo.Codec ci = fi.codec.get(c);
+                    if (ci == null || ci.url_info == null || ci.url_info.isEmpty()) continue;
+                    if (first == null) {
+                        first = new int[]{s, f, c};
+                    }
+                    boolean isHls = "http_hls".equals(p.protocol_name);
+                    if (!isHls || !"avc".equals(ci.codec_name)) continue;
+                    if (anyHlsAvc == null) anyHlsAvc = new int[]{s, f, c};
+                    if (fmp4Avc == null && "fmp4".equals(fi.format_name)) fmp4Avc = new int[]{s, f, c};
+                    if (tsAvc == null && "ts".equals(fi.format_name)) tsAvc = new int[]{s, f, c};
+                }
+            }
+        }
+        if (tsAvc != null) return tsAvc;
+        if (fmp4Avc != null) return fmp4Avc;
+        if (anyHlsAvc != null) return anyHlsAvc;
+        return first;
+    }
+
+    /** 流的 protocol 名（如 http_hls），越界/异常返回 ""。 */
+    public static String protocolName(LivePlayInfo info, int[] idx) {
+        try {
+            return info.playUrl.stream.get(idx[0]).protocol_name;
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /** 流的 format 名（如 ts / fmp4 / flv），越界/异常返回 ""。 */
+    public static String formatName(LivePlayInfo info, int[] idx) {
+        try {
+            return info.playUrl.stream.get(idx[0]).format.get(idx[1]).format_name;
+        } catch (Exception e) {
+            return "";
+        }
     }
 }

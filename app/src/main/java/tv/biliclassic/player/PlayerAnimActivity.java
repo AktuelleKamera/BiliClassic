@@ -287,13 +287,18 @@ public class PlayerAnimActivity extends Activity {
                 playUrl = proxied;
             }
         }
-        Intent extIntent = new Intent(Intent.ACTION_VIEW);
-        extIntent.setDataAndType(Uri.parse(playUrl), "video/mp4");
         String pkg = SettingsActivity.getPlayerPackageName();
-        if (pkg != null) {
-            try { Intent.class.getMethod("setPackage", String.class).invoke(extIntent, new Object[]{pkg}); } catch (Exception ignored) {};
+        Intent extIntent;
+        if (ExternalPlayerExtras.isRetro(pkg)) {
+            extIntent = ExternalPlayerExtras.newRetroIntent();
+        } else {
+            extIntent = new Intent(Intent.ACTION_VIEW);
+            extIntent.setDataAndType(Uri.parse(playUrl), "video/mp4");
+            if (pkg != null) {
+                try { Intent.class.getMethod("setPackage", String.class).invoke(extIntent, new Object[]{pkg}); } catch (Exception ignored) {};
+            }
         }
-        putOnlineExternalExtras(extIntent);
+        putOnlineExternalExtras(extIntent, playUrl);
         try {
             startActivity(extIntent);
             finish();
@@ -307,8 +312,8 @@ public class PlayerAnimActivity extends Activity {
         return PlayerNetworkHeaders.build();
     }
 
-    private void putOnlineExternalExtras(Intent extIntent) {
-        ExternalPlayerExtras.putForOnline(extIntent, videoTitle, cid, resumePosition);
+    private void putOnlineExternalExtras(Intent extIntent, String sourceUrl) {
+        ExternalPlayerExtras.putForOnline(extIntent, videoTitle, cid, resumePosition, sourceUrl);
     }
 
     private void startTvAnimation() {
@@ -444,6 +449,11 @@ public class PlayerAnimActivity extends Activity {
                     return;
                 }
                 break;
+            case 12:
+                if (tryPlayWithPackage("com.android.oldbili.retro.externalplayer", "Retro 视频播放器")) {
+                    return;
+                }
+                break;
             case 7:
                 if (trySystemPlayer()) {
                     return;
@@ -469,12 +479,17 @@ public class PlayerAnimActivity extends Activity {
 
     private boolean tryPlayWithPackage(String packageName, String playerName) {
         try {
-            Intent intent = new Intent(Intent.ACTION_VIEW);
-            intent.setDataAndType(getExposedUri(cacheFile), "video/mp4");
-            if (SdkHelper.getSdkInt() >= 24) {
-                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            Intent intent;
+            if (ExternalPlayerExtras.isRetro(packageName)) {
+                intent = ExternalPlayerExtras.newRetroIntent();
+            } else {
+                intent = new Intent(Intent.ACTION_VIEW);
+                intent.setDataAndType(getExposedUri(cacheFile), "video/mp4");
+                if (SdkHelper.getSdkInt() >= 24) {
+                    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                }
+                try { Intent.class.getMethod("setPackage", String.class).invoke(intent, new Object[]{packageName}); } catch (Exception ignored) {};
             }
-            try { Intent.class.getMethod("setPackage", String.class).invoke(intent, new Object[]{packageName}); } catch (Exception ignored) {};
             // 直接尝试启动；queryIntentActivities 对 FileProvider content URI 会因权限过滤误判 0，
             // 导致装了播放器也被降级。改为 try-catch，装了就播，没装/启动失败才降级。
             putLocalExternalExtras(intent);
@@ -572,18 +587,23 @@ public class PlayerAnimActivity extends Activity {
 
     private boolean tryPlayWithPackageSilent(String packageName) {
         try {
-            Intent intent = new Intent(Intent.ACTION_VIEW);
-            intent.setDataAndType(getExposedUri(cacheFile), "video/mp4");
-            if (SdkHelper.getSdkInt() >= 24) {
-                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            Intent intent;
+            if (ExternalPlayerExtras.isRetro(packageName)) {
+                intent = ExternalPlayerExtras.newRetroIntent();
+            } else {
+                intent = new Intent(Intent.ACTION_VIEW);
+                intent.setDataAndType(getExposedUri(cacheFile), "video/mp4");
+                if (SdkHelper.getSdkInt() >= 24) {
+                    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                }
+                try { Intent.class.getMethod("setPackage", String.class).invoke(intent, new Object[]{packageName}); } catch (Exception ignored) {};
             }
-            try { Intent.class.getMethod("setPackage", String.class).invoke(intent, new Object[]{packageName}); } catch (Exception ignored) {};
-            if (getPackageManager().queryIntentActivities(intent, 0).size() > 0) {
-                putLocalExternalExtras(intent);
+            // ֱ�ӳ���������queryIntentActivities �� FileProvider content URI ����Ȩ�޹������� 0��
+            // ����װ�˲�����Ҳ����������Ϊ try-catch��װ�˾Ͳ���ûװ/����ʧ�ܲŽ�����
+            putLocalExternalExtras(intent);
             startActivity(intent);
-                finish();
-                return true;
-            }
+            finish();
+            return true;
         } catch (Exception e) {
         }
         return false;
@@ -604,7 +624,8 @@ public class PlayerAnimActivity extends Activity {
 
     private void putLocalExternalExtras(Intent intent) {
         ExternalPlayerExtras.putForLocal(intent, videoTitle, cid,
-                resumePosition, danmakuCachePath);
+                resumePosition, danmakuCachePath,
+                cacheFile != null ? cacheFile.getAbsolutePath() : null);
     }
 
     private void putQualityExtras(Intent intent) {

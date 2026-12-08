@@ -47,6 +47,8 @@ public class GestureController {
     private int mBrightnessLevelStart;
     private int mLastBrightnessLevel = -1;
     private int mVolumeStart;
+    private int mVolumeMax;
+    private int mAppliedVolume;
     private int mTouchSlop;
 
     // 方向锁定：一旦某次手势确定是水平/垂直，本次手势内不再翻转
@@ -129,6 +131,7 @@ public class GestureController {
                 mIsLongPressed = true;
                 mIsLongPressing = true;
                 Log.d(TAG, "长按触发，设置 2.0x 加速");
+                tv.biliclassic.util.HapticFeedback.vibrateLongPress(mActivity);
                 setPlaybackSpeed(2.0f);
                 showSpeedTip(2.0f);
             }
@@ -145,14 +148,15 @@ public class GestureController {
         void onToggleControls();
         void onTogglePlayPause();
         void onSeekTo(long position);
+        void onSeekPreviewDiscarded();
     }
 
     private OnGestureActionListener mListener;
 
     private Runnable mHideBarsRunnable = new Runnable() {
         public void run() {
-            if (mBrightnessBar != null) mBrightnessBar.setVisibility(View.GONE);
-            if (mVolumeBar != null) mVolumeBar.setVisibility(View.GONE);
+            if (mBrightnessBar != null) mBrightnessBar.setVisibility(View.INVISIBLE);
+            if (mVolumeBar != null) mVolumeBar.setVisibility(View.INVISIBLE);
         }
     };
 
@@ -193,9 +197,11 @@ public class GestureController {
             mBrightnessBar = (ViewGroup) barsGroup.findViewById(R.id.brightness_bar);
             mVolumeBar = (ViewGroup) barsGroup.findViewById(R.id.volume_bar);
             if (mBrightnessBar != null) {
+                mBrightnessBar.setVisibility(View.INVISIBLE);
                 mBrightnessLevel = (ProgressBar) mBrightnessBar.findViewById(R.id.brightness_level);
             }
             if (mVolumeBar != null) {
+                mVolumeBar.setVisibility(View.INVISIBLE);
                 mVolumeLevel = (ProgressBar) mVolumeBar.findViewById(R.id.volume_level);
             }
         }
@@ -345,6 +351,7 @@ public class GestureController {
         this.enableGesture = enable;
         if (!enable) {
             cancelLongPress();
+            if (mInGestureSeekingMode) finishGesture(false);
             mIsDragging = false;
             mIsPinching = false;
             mIsScaling = false;
@@ -405,7 +412,7 @@ public class GestureController {
     }
 
     public boolean isGestureSeeking() {
-        return mInGestureSeekingMode || mInHorizontalMoving || mInVerticalMoving;
+        return mInGestureSeekingMode;
     }
 
     public boolean isGestureEnabled() {
@@ -425,6 +432,7 @@ public class GestureController {
             mResumeToastViewHolder = null;
         }
         mLongPressHandler.removeCallbacksAndMessages(null);
+        mHandler.removeCallbacks(mHideBarsRunnable);
         mHandler.removeCallbacks(mHideSpeedTipRunnable);
         hideSpeedTip();
         if (mSpeedTipContainer != null) {
@@ -531,7 +539,7 @@ public class GestureController {
                     hideSpeedTip();
                 }
             }
-            handleGestureUp();
+            finishGesture(action == MotionEvent.ACTION_UP);
         }
         return false;
     }
@@ -836,11 +844,13 @@ public class GestureController {
                 // 注意：千分制（BiliPlayer seekbar max=1000）这里必须换算成毫秒范围再乘以 deltaFactorX，
                 // 不能直接用 1000（那是刻度范围，对长视频会算成只退 1 秒，导致"进退+0秒"）。
                 long seekRangeMs = Math.min(mDuration > 0 ? mDuration : 600000L, 600000L);
-                long targetMs = startMs - (long) (seekRangeMs * deltaFactorX);
+                long deltaMs = (long) (seekRangeMs * deltaFactorX);
+                long targetMs = startMs - deltaMs;
                 if (targetMs < 0) targetMs = 0;
                 if (mDuration > 0 && targetMs > mDuration) targetMs = mDuration;
                 // 写回 SeekBar 显示
-                int progress = mSeekBarUsesMillis
+                // Returning to the start must not lose a tick to integer rounding.
+                int progress = deltaMs == 0 ? mSeekBarStartProgress : mSeekBarUsesMillis
                         ? (int) targetMs
                         : (int) (seekBarMax * targetMs / mDuration);
                 mSeekbarProgress = progress;
@@ -925,6 +935,8 @@ public class GestureController {
 
     private void startVolumeChange() {
         mVolumeStart = AudioManagerHelper.getStreamVolume(mActivity, android.media.AudioManager.STREAM_MUSIC);
+        mVolumeMax = AudioManagerHelper.getStreamMaxVolume(mActivity, android.media.AudioManager.STREAM_MUSIC);
+        mAppliedVolume = mVolumeStart;
     }
 
     private void changeBrightness(float deltaFactorY) {
@@ -970,22 +982,29 @@ public class GestureController {
     }
 
     private void changeVolume(float deltaFactorY) {
-        int max = AudioManagerHelper.getStreamMaxVolume(mActivity, android.media.AudioManager.STREAM_MUSIC);
+        int max = mVolumeMax;
+        if (max <= 0) return;
         int newVol = (int) Math.floor(mVolumeStart + (1.5f * deltaFactorY * max));
         newVol = Math.min(Math.max(newVol, 0), max);
+        showVolumeLevel(max, newVol);
+        if (newVol == mAppliedVolume) return;
+        try {
+            AudioManagerHelper.setStreamVolume(mActivity, android.media.AudioManager.STREAM_MUSIC, newVol, 0);
+            mAppliedVolume = newVol;
+        } catch (Throwable t) {
+            Log.w(TAG, "setStreamVolume failed: " + t);
+        }
+    }
+
+    private void showVolumeLevel(int max, int newVol) {
         // 先更新 UI 再调系统：个别 ROM setStreamVolume 会抛安全异常，
         // 放在前面会连音量条都看不到，且异常被上层吞掉无从排查
         if (mVolumeBar != null) {
             mVolumeBar.setVisibility(View.VISIBLE);
         }
         if (mVolumeLevel != null) {
-            mVolumeLevel.setMax(max);
-            mVolumeLevel.setProgress(newVol);
-        }
-        try {
-            AudioManagerHelper.setStreamVolume(mActivity, android.media.AudioManager.STREAM_MUSIC, newVol, 0);
-        } catch (Throwable t) {
-            Log.w(TAG, "setStreamVolume failed: " + t);
+            if (mVolumeLevel.getMax() != max) mVolumeLevel.setMax(max);
+            if (mVolumeLevel.getProgress() != newVol) mVolumeLevel.setProgress(newVol);
         }
     }
 
@@ -1003,15 +1022,11 @@ public class GestureController {
         }
         int cur = AudioManagerHelper.getStreamVolume(mActivity, android.media.AudioManager.STREAM_MUSIC);
         int newVol = Math.min(Math.max(cur + steps, 0), max);
-        if (mVolumeBar != null) {
-            mVolumeBar.setVisibility(View.VISIBLE);
-        }
-        if (mVolumeLevel != null) {
-            mVolumeLevel.setMax(max);
-            mVolumeLevel.setProgress(newVol);
-        }
+        showVolumeLevel(max, newVol);
         try {
-            AudioManagerHelper.setStreamVolume(mActivity, android.media.AudioManager.STREAM_MUSIC, newVol, 0);
+            if (newVol != cur) {
+                AudioManagerHelper.setStreamVolume(mActivity, android.media.AudioManager.STREAM_MUSIC, newVol, 0);
+            }
         } catch (Throwable t) {
             Log.w(TAG, "setStreamVolume failed: " + t);
         }
@@ -1116,9 +1131,8 @@ public class GestureController {
         }
     }
 
-    // 处理手势结束，重置所有状态
-    private void handleGestureUp() {
-        Log.d(TAG, "handleGestureUp");
+    // 结束预览；只有松手且目标确实改变才提交跳转。
+    private void finishGesture(boolean commitSeek) {
 
         mIsSeeking = false;
         mIsAdjustingBrightness = false;
@@ -1140,12 +1154,16 @@ public class GestureController {
 
         if (mInGestureSeekingMode) {
             mInGestureSeekingMode = false;
-            if (mDuration > 0 && mListener != null) {
-                long finalMs = mSeekBarUsesMillis
-                        ? mSeekbarProgress
-                        : ((long) mSeekbarProgress) * mDuration / (mSeekBar != null ? mSeekBar.getMax() : 1000);
-                Log.d(TAG, "手势快进结束，跳转到: " + finalMs + "ms");
-                mListener.onSeekTo(finalMs);
+            if (mListener != null) {
+                if (commitSeek && mDuration > 0 && mSeekbarProgress != mSeekBarStartProgress) {
+                    long finalMs = mSeekBarUsesMillis
+                            ? mSeekbarProgress
+                            : ((long) mSeekbarProgress) * mDuration / (mSeekBar != null ? mSeekBar.getMax() : 1000);
+                    Log.d(TAG, "手势快进结束，跳转到: " + finalMs + "ms");
+                    mListener.onSeekTo(finalMs);
+                } else {
+                    mListener.onSeekPreviewDiscarded();
+                }
             }
         }
         mInHorizontalMoving = false;

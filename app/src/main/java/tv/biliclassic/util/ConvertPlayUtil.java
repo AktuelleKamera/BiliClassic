@@ -87,12 +87,16 @@ public class ConvertPlayUtil {
         sTooLarge = false;
         String primary = tv.biliclassic.SettingsActivity.getConvertPlayApiBase();
         String fallback = tv.biliclassic.SettingsActivity.getConvertPlayApiBaseFallback();
-        String[] bases;
-        if (fallback != null && fallback.length() > 0 && !fallback.equals(primary)) {
-            bases = new String[]{primary, fallback};
-        } else {
-            bases = new String[]{primary};
+        String fallback2 = tv.biliclassic.SettingsActivity.getConvertPlayApiBaseFallback2();
+        java.util.ArrayList baseList = new java.util.ArrayList();
+        baseList.add(primary);
+        if (fallback != null && fallback.length() > 0 && baseList.indexOf(fallback) < 0) {
+            baseList.add(fallback);
         }
+        if (fallback2 != null && fallback2.length() > 0 && baseList.indexOf(fallback2) < 0) {
+            baseList.add(fallback2);
+        }
+        String[] bases = (String[]) baseList.toArray(new String[0]);
         // 优先新服务器；失败再回退旧服务器
         for (int i = 0; i < bases.length; i++) {
             String url = tryBase(bases[i], srcUrl);
@@ -134,9 +138,15 @@ public class ConvertPlayUtil {
     }
 
     private static String tokenKey(String base) {
-        boolean primary = base != null && base.equals(
-                tv.biliclassic.SettingsActivity.getConvertPlayApiBase());
-        return KEY_TOKEN + (primary ? "_p" : "_f");
+        // 三台服务器各有注册表，token 槽按 base 的主机+端口区分
+        String hostPart = "";
+        try {
+            hostPart = new java.net.URL(base).getHost()
+                    + ":" + new java.net.URL(base).getPort();
+        } catch (Throwable t) {
+            hostPart = base;
+        }
+        return KEY_TOKEN + "_" + hostPart.replaceAll("[^A-Za-z0-9]", "");
     }
 
     private static String getCachedToken(String base) {

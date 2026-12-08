@@ -83,6 +83,47 @@
                 android:textColor="#666666"
                 android:textStyle="bold" />
 
+            <LinearLayout
+                android:id="@+id/item_aac_fixed"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:background="@drawable/settings_item_bg"
+                android:padding="12dp"
+                android:clickable="true"
+                android:layout_marginBottom="12dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/decoder_title_aac_fixed"
+                        android:textSize="15sp"
+                        android:textColor="#333333" />
+
+                    <CheckBox
+                        android:button="@drawable/ic_btn_holo_pink_checkbox"
+                        android:id="@+id/checkbox_aac_fixed"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:focusable="false"
+                        android:clickable="false" />
+                </LinearLayout>
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="@string/decoder_summary_aac_fixed"
+                    android:textSize="12sp"
+                    android:textColor="#999999" />
+            </LinearLayout>
+
             <!-- 画面队列大小 -->
             <LinearLayout
                 android:id="@+id/item_pictq_size"
@@ -122,6 +163,50 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
                     android:text="@string/decoder_summary_pictq_size"
+                    android:textSize="12sp"
+                    android:textColor="#999999" />
+
+            </LinearLayout>
+
+            <!-- 视频渲染格式 -->
+            <LinearLayout
+                android:id="@+id/item_overlay_format"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:background="@drawable/settings_item_bg"
+                android:padding="12dp"
+                android:clickable="true"
+                android:layout_marginBottom="12dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/decoder_title_overlay_format"
+                        android:textSize="15sp"
+                        android:textColor="#333333" />
+
+                    <TextView
+                        android:id="@+id/text_overlay_format"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:textSize="13sp"
+                        android:textColor="#999999"
+                        android:layout_marginRight="8dp" />
+
+                </LinearLayout>
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="@string/decoder_summary_overlay_format"
                     android:textSize="12sp"
                     android:textColor="#999999" />
 

@@ -21,11 +21,13 @@ public class DecoderSettingsActivity extends BaseActivity {
     private static final String KEY_FRAMEDROP = "player_framedrop";
     private static final String KEY_SKIP_LOOP_FILTER = "codec_skip_loop_filter";
     private static final String KEY_SKIP_FRAME = "codec_skip_frame";
+    private static final String KEY_AAC_FIXED = "codec_aac_fixed";
     private static final String KEY_VIDEO_DISABLED = "player_vn";
     private static final String KEY_AUDIO_DISABLED = "player_an";
     private static final String KEY_OPENSLES = "aout_opensles";
     private static final String KEY_OPENSLES_BUFFER = "aout_opensles_buffer";
     private static final String KEY_AUDIOTRACK_BUFFER = "aout_audiotrack_buffer";
+    private static final String KEY_OVERLAY_FORMAT = "player_overlay_format";
     private static final String KEY_SPLIT_AUDIO = "player_split_audio";
 
     // ---- UI ----
@@ -36,10 +38,12 @@ public class DecoderSettingsActivity extends BaseActivity {
     private TextView textAudioTrackBuffer;
     private TextView textSkipLoopFilter;
     private TextView textSkipFrame;
+    private TextView textOverlayFormat;
     private CheckBox checkboxVideoDisabled;
     private CheckBox checkboxAudioDisabled;
     private CheckBox checkboxOpenSLES;
     private CheckBox checkboxSplitAudio;
+    private CheckBox checkboxAacFixed;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -86,6 +90,8 @@ public class DecoderSettingsActivity extends BaseActivity {
         setVisible(R.id.item_pictq_size, showSwDecode);
         setVisible(R.id.item_skip_loop_filter, showSwDecode);
         setVisible(R.id.item_skip_frame, showSwDecode);
+        setVisible(R.id.item_aac_fixed, showSwDecode && tv.biliclassic.util.DeviceUtils.isArmeabi());
+        setVisible(R.id.item_overlay_format, showPlayCtl);
 
         setVisible(R.id.divider_playctl, showSwDecode && showPlayCtl);
         setVisible(R.id.category_playctl, showPlayCtl);
@@ -115,6 +121,7 @@ public class DecoderSettingsActivity extends BaseActivity {
         textAudioTrackBuffer = (TextView) findViewById(R.id.text_audiotrack_buffer);
         textSkipLoopFilter = (TextView) findViewById(R.id.text_skip_loop_filter);
         textSkipFrame = (TextView) findViewById(R.id.text_skip_frame);
+        textOverlayFormat = (TextView) findViewById(R.id.text_overlay_format);
 
         setupListClick(R.id.item_pictq_size, KEY_PICTQ_SIZE,
                 R.array.decoder_pictq_size_entries, R.array.decoder_pictq_size_values, "3", textPictqSize, "画面队列大小");
@@ -127,11 +134,14 @@ public class DecoderSettingsActivity extends BaseActivity {
                 "-1", textOpenSLESBuffer, "OpenSL ??");
         setupListClick(R.id.item_audiotrack_buffer, KEY_AUDIOTRACK_BUFFER,
                 R.array.decoder_audiotrack_buffer_entries, R.array.decoder_audiotrack_buffer_values,
-                "4096", textAudioTrackBuffer, "AudioTrack缓冲大小");
+                defaultAudioTrackBuffer(), textAudioTrackBuffer, "AudioTrack缓冲大小");
         setupListClick(R.id.item_skip_loop_filter, KEY_SKIP_LOOP_FILTER,
                 R.array.decoder_skip_loop_filter_entries, R.array.decoder_skip_loop_filter_values, defaultSkipLoopFilter(), textSkipLoopFilter, "跳过循环滤波");
         setupListClick(R.id.item_skip_frame, KEY_SKIP_FRAME,
                 R.array.decoder_skip_frame_entries, R.array.decoder_skip_frame_values, defaultSkipFrame(), textSkipFrame, "跳过非参考帧");
+        setupListClick(R.id.item_overlay_format, KEY_OVERLAY_FORMAT,
+                R.array.decoder_overlay_format_entries, R.array.decoder_overlay_format_values,
+                "auto", textOverlayFormat, "渲染格式");
     }
 
     private void initCheckBoxItems() {
@@ -139,12 +149,14 @@ public class DecoderSettingsActivity extends BaseActivity {
         checkboxAudioDisabled = (CheckBox) findViewById(R.id.checkbox_audio_disabled);
         checkboxOpenSLES = (CheckBox) findViewById(R.id.checkbox_opensles);
         checkboxSplitAudio = (CheckBox) findViewById(R.id.checkbox_split_audio);
+        checkboxAacFixed = (CheckBox) findViewById(R.id.checkbox_aac_fixed);
 
         setupCheckBoxClick(R.id.item_video_disabled, checkboxVideoDisabled, KEY_VIDEO_DISABLED, false);
         setupCheckBoxClick(R.id.item_audio_disabled, checkboxAudioDisabled, KEY_AUDIO_DISABLED, false);
         setupCheckBoxClick(R.id.item_opensles, checkboxOpenSLES, KEY_OPENSLES, false);
         setupCheckBoxClick(R.id.item_split_audio, checkboxSplitAudio, KEY_SPLIT_AUDIO,
                 tv.biliclassic.util.SdkHelper.getSdkInt() < 3);
+        setupCheckBoxClick(R.id.item_aac_fixed, checkboxAacFixed, KEY_AAC_FIXED, false);
     }
 
     // ---- list处理 ----
@@ -233,13 +245,15 @@ public class DecoderSettingsActivity extends BaseActivity {
         updateOneList(KEY_OPENSLES_BUFFER, "-1",
                 R.array.decoder_opensles_buffer_entries, R.array.decoder_opensles_buffer_values,
                 textOpenSLESBuffer);
-        updateOneList(KEY_AUDIOTRACK_BUFFER, "4096",
+        updateOneList(KEY_AUDIOTRACK_BUFFER, defaultAudioTrackBuffer(),
                 R.array.decoder_audiotrack_buffer_entries, R.array.decoder_audiotrack_buffer_values,
                 textAudioTrackBuffer);
         updateOneList(KEY_SKIP_LOOP_FILTER, defaultSkipLoopFilter(),
                 R.array.decoder_skip_loop_filter_entries, R.array.decoder_skip_loop_filter_values, textSkipLoopFilter);
         updateOneList(KEY_SKIP_FRAME, defaultSkipFrame(),
                 R.array.decoder_skip_frame_entries, R.array.decoder_skip_frame_values, textSkipFrame);
+        updateOneList(KEY_OVERLAY_FORMAT, "auto",
+                R.array.decoder_overlay_format_entries, R.array.decoder_overlay_format_values, textOverlayFormat);
     }
 
     private void updateOneList(String key, String defaultValue,
@@ -254,6 +268,12 @@ public class DecoderSettingsActivity extends BaseActivity {
     }
 
     // ---- 播放器 Static helpers ----
+
+    private static String defaultAudioTrackBuffer() {
+        // 老 armeabi 设备（ARMv6/ARMv5）音频线程容易被解码抢占。
+        // 8KB 约 46ms 仍容易 underrun，12KB 约 70ms 更稳且延迟可接受。
+        return tv.biliclassic.util.CpuAbi.isLegacyArm() ? "12288" : "4096";
+    }
 
     private static String defaultMaxFps() {
         return tv.biliclassic.util.DeviceUtils.isModernCpu() ? "-1" : "30";
@@ -278,11 +298,17 @@ public class DecoderSettingsActivity extends BaseActivity {
     }
 
     public static int getOpenSLESBufferMs() {
-        return parseInt(SharedPreferencesUtil.getString(KEY_OPENSLES_BUFFER, "-1"), -1);
+        int configured = parseInt(SharedPreferencesUtil.getString(KEY_OPENSLES_BUFFER, "-1"), -1);
+        // 老 armeabi 的自动档给音频线程留出更多调度余量；手动档按原值使用。
+        if (configured < 5 && tv.biliclassic.util.CpuAbi.isLegacyArm()) {
+            return 40;
+        }
+        return configured;
     }
 
     public static int getAudioTrackBufferSize() {
-        return parseInt(SharedPreferencesUtil.getString(KEY_AUDIOTRACK_BUFFER, "4096"), 4096);
+        String def = defaultAudioTrackBuffer();
+        return parseInt(SharedPreferencesUtil.getString(KEY_AUDIOTRACK_BUFFER, def), parseInt(def, 4096));
     }
 
     public static boolean isOpenSLESEnabled() {
@@ -302,6 +328,10 @@ public class DecoderSettingsActivity extends BaseActivity {
         return parseInt(SharedPreferencesUtil.getString(KEY_PICTQ_SIZE, "3"), 3);
     }
 
+    public static String getOverlayFormat() {
+        return SharedPreferencesUtil.getString(KEY_OVERLAY_FORMAT, "auto");
+    }
+
     public static boolean isVideoDisabled() {
         return SharedPreferencesUtil.getBoolean(KEY_VIDEO_DISABLED, false);
     }
@@ -313,6 +343,11 @@ public class DecoderSettingsActivity extends BaseActivity {
     public static boolean isSplitAudioEnabled() {
         return SharedPreferencesUtil.getBoolean(KEY_SPLIT_AUDIO,
                 tv.biliclassic.util.SdkHelper.getSdkInt() < 3);
+    }
+
+    public static boolean isAacFixedEnabled() {
+        return tv.biliclassic.util.DeviceUtils.isArmeabi()
+                && SharedPreferencesUtil.getBoolean(KEY_AAC_FIXED, false);
     }
 
     private static int parseInt(String s, int def) {

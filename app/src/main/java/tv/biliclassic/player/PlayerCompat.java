@@ -50,21 +50,20 @@ public final class PlayerCompat {
                         public Object invoke(Object proxy, java.lang.reflect.Method method,
                                              Object[] args) throws Throwable {
                             String name = method.getName();
-                            // 四个回调签名均为 (SurfaceTexture, int, int)
-                            if (args == null || args.length < 3) {
-                                return Boolean.FALSE;
-                            }
-                            Object st = args[0];
-                            int w = ((Integer) args[1]).intValue();
-                            int h = ((Integer) args[2]).intValue();
                             if ("onSurfaceTextureAvailable".equals(name)) {
-                                cb.onSurfaceTextureAvailable(st, w, h);
+                                cb.onSurfaceTextureAvailable(args[0], (Integer) args[1], (Integer) args[2]);
                             } else if ("onSurfaceTextureSizeChanged".equals(name)) {
-                                cb.onSurfaceTextureSizeChanged(st, w, h);
+                                cb.onSurfaceTextureSizeChanged(args[0], (Integer) args[1], (Integer) args[2]);
                             } else if ("onSurfaceTextureDestroyed".equals(name)) {
-                                return Boolean.valueOf(cb.onSurfaceTextureDestroyed(st));
+                                return Boolean.valueOf(cb.onSurfaceTextureDestroyed(args[0]));
                             } else if ("onSurfaceTextureUpdated".equals(name)) {
-                                cb.onSurfaceTextureUpdated(st, w, h);
+                                cb.onSurfaceTextureUpdated(args[0], 0, 0);
+                            } else if ("equals".equals(name)) {
+                                return proxy == args[0];
+                            } else if ("hashCode".equals(name)) {
+                                return System.identityHashCode(proxy);
+                            } else if ("toString".equals(name)) {
+                                return "Player SurfaceTextureListener";
                             }
                             return null;
                         }
@@ -82,6 +81,15 @@ public final class PlayerCompat {
             return view.getClass().getMethod("getSurfaceTexture").invoke(view);
         } catch (Throwable t) {
             return null;
+        }
+    }
+
+    public static long getSurfaceTextureTimestamp(Object surfaceTexture) {
+        if (surfaceTexture == null) return 0L;
+        try {
+            return ((Long) surfaceTexture.getClass().getMethod("getTimestamp").invoke(surfaceTexture)).longValue();
+        } catch (Exception e) {
+            return 0L;
         }
     }
 

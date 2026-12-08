@@ -24,6 +24,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.IOException;
+import java.net.URL;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -121,6 +122,30 @@ public class PlayerApi {
         return url;
     }
 
+    private static String dashAudioUrl(JSONObject item) {
+        String primary = dashUrl(item);
+        if (item == null || tv.biliclassic.util.SdkHelper.getSdkInt() > 19) return primary;
+        try {
+            URL url = new URL(primary);
+            if (!url.getHost().endsWith(".mcdn.bilivideo.cn") || url.getPort() != 8082) return primary;
+        } catch (java.net.MalformedURLException e) {
+            return primary;
+        }
+        JSONArray backups = item.optJSONArray("backupUrl");
+        if (backups == null || backups.length() == 0) backups = item.optJSONArray("backup_url");
+        for (int i = 0; backups != null && i < backups.length(); i++) {
+            String backup = backups.optString(i, "");
+            try {
+                URL url = new URL(backup);
+                // Prefer the same audio representation on a standard HTTPS CDN.
+                // KitKat devices can fail to open the custom-port MCDN endpoint.
+                if ("https".equals(url.getProtocol()) && url.getHost().endsWith(".bilivideo.com")
+                        && (url.getPort() == -1 || url.getPort() == 443)) return backup;
+            } catch (java.net.MalformedURLException ignored) {}
+        }
+        return primary;
+    }
+
     private static String directUrl(JSONObject item) {
         if (item == null) return "";
         String url = item.optString("url", "");
@@ -162,7 +187,13 @@ public class PlayerApi {
             if (isAvc && avc == null) avc = v;
             if (isHevc && hevc == null) hevc = v;
         }
-        boolean preferHevc = tv.biliclassic.SettingsActivity.getDashCodec() == 1;
+        // 系统解码器的 DASH 走 DashTsProxy（fMP4→TS 转封装 + MPEG2TSExtractor）：
+        // TsMuxer 只支持 AVC，且 MPEG2TSExtractor 要 API 24+ 才解 TS 里的 HEVC，
+        // HEVC 在这条路径必然失败并回退 IJK 软解（慢）。因此系统解码器一律
+        // 优先 AVC，忽略用户的 DASH 编码偏好。
+        // （getDecoderType()==0 即系统解码器；DECODER_SYSTEM 常量是 private）
+        boolean preferHevc = tv.biliclassic.SettingsActivity.getDecoderType() != 0
+                && tv.biliclassic.SettingsActivity.getDashCodec() == 1;
         if (preferHevc) {
             if (hevc != null) return hevc;
             if (avc != null) return avc;
@@ -279,12 +310,7 @@ public class PlayerApi {
                 playerData.qn = videoEntry.optInt("id", playerData.qn);
             }
             if (audio != null && audio.length() > 0) {
-                JSONObject firstAudio = audio.getJSONObject(0);
-                audioUrl = dashUrl(firstAudio);
-                JSONArray backupUrl = firstAudio.optJSONArray("backupUrl");
-                if ((audioUrl == null || audioUrl.length() == 0) && backupUrl != null && backupUrl.length() > 0) {
-                    audioUrl = backupUrl.getString(0);
-                }
+                audioUrl = dashAudioUrl(audio.getJSONObject(0));
             }
         }
 
@@ -295,6 +321,12 @@ public class PlayerApi {
                 JSONObject videoUrlObj = durl.getJSONObject(0);
                 videoUrl = directUrl(videoUrlObj);
             }
+        }
+        // durl 模式下服务器可能对不存在的清晰度静默降级：以响应里的 quality 为准回写，
+        // 否则离线缓存元数据会标称所选清晰度、实际是低画质文件
+        int actualQn = data.optInt("quality", 0);
+        if (actualQn > 0 && data.has("durl") && actualQn != playerData.qn) {
+            playerData.qn = actualQn;
         }
 
         if (videoUrl == null || videoUrl.length() == 0) {
@@ -353,39 +385,56 @@ public class PlayerApi {
      * 获取视频播放地址（强制 MP4 / fnval=1，便于内置 MediaPlayer 直接播放）。
      * 解析 durl[0].url 填入 playerData.videoUrl。
      */
+    /**
+     * 解析 durl[0].url 填入 playerData.videoUrl。
+     * 先按桌面播放器参数（platform=pc）请求；部分较新视频在该参数下不再返回
+     * durl（官方逐步下线 FLV/MP4 直链），自动改用网页播放器参数
+     * （platform=html5&high_quality=1）重试——该参数下 MP4 直链仍然可用。
+     */
     public static void getVideoMp4(PlayerData playerData) throws JSONException, IOException {
         playerData.danmakuUrl = "https://comment.bilibili.com/" + playerData.cid + ".xml";
         // bvid 优先（推荐流卡片没有 aid，avid=0 会被 API 拒绝 -400）
         String idParam = (playerData.bvid != null && playerData.bvid.length() > 0)
                 ? "&bvid=" + playerData.bvid
                 : "&avid=" + playerData.aid;
-        String url = "https://api.bilibili.com/x/player/wbi/playurl?"
-                + idParam
-                + "&cid=" + playerData.cid
-                + "&qn=" + playerData.qn
-                + "&fnval=1"
-                + "&fnver=0"
-                + "&platform=pc"
-                + "&voice_balance=1"
-                + "&gaia_source=pre-load"
-                + "&isGaiaAvoided=true";
-        url = ConfInfoApi.signWBI(url);
-        JSONObject body = NetWorkUtil.getJson(url, NetWorkUtil.webHeaders);
-        int code = body.optInt("code", -1);
-        if (code != 0) {
-            throw new JSONException("API错误: " + body.optString("message", "未知错误"));
-        }
-        JSONObject data = body.getJSONObject("data");
         String videoUrl = null;
-        if (data.has("durl")) {
-            JSONArray durl = data.getJSONArray("durl");
-            if (durl.length() > 0) {
-                JSONObject videoUrlObj = durl.getJSONObject(0);
-                videoUrl = directUrl(videoUrlObj);
+        String lastMessage = "未知错误";
+        for (int attempt = 0; attempt < 2 && videoUrl == null; attempt++) {
+            String url = "https://api.bilibili.com/x/player/wbi/playurl?"
+                    + idParam
+                    + "&cid=" + playerData.cid
+                    + "&qn=" + playerData.qn
+                    + "&fnval=1"
+                    + "&fnver=0"
+                    + (attempt == 0
+                            ? "&platform=pc"
+                            : "&platform=html5&high_quality=1")
+                    + "&voice_balance=1"
+                    + "&gaia_source=pre-load"
+                    + "&isGaiaAvoided=true";
+            url = ConfInfoApi.signWBI(url);
+            JSONObject body;
+            try {
+                body = NetWorkUtil.getJson(url, NetWorkUtil.webHeaders);
+            } catch (IOException e) {
+                lastMessage = e.getMessage() != null ? e.getMessage() : "网络错误";
+                continue;
+            }
+            int code = body.optInt("code", -1);
+            if (code != 0) {
+                lastMessage = body.optString("message", "未知错误");
+                continue;
+            }
+            JSONObject data = body.optJSONObject("data");
+            if (data != null && data.has("durl")) {
+                JSONArray durl = data.getJSONArray("durl");
+                if (durl.length() > 0) {
+                    videoUrl = directUrl(durl.getJSONObject(0));
+                }
             }
         }
         if (videoUrl == null || videoUrl.length() == 0) {
-            throw new JSONException("无法获取 MP4 视频地址");
+            throw new JSONException("无法获取 MP4 视频地址: " + lastMessage);
         }
         playerData.videoUrl = videoUrl;
     }
@@ -441,12 +490,7 @@ public class PlayerApi {
                 playerData.qn = videoEntry.optInt("id", playerData.qn);
             }
             if (audio != null && audio.length() > 0) {
-                JSONObject firstAudio = audio.getJSONObject(0);
-                audioUrl = dashUrl(firstAudio);
-                JSONArray backupUrl = firstAudio.optJSONArray("backupUrl");
-                if ((audioUrl == null || audioUrl.length() == 0) && backupUrl != null && backupUrl.length() > 0) {
-                    audioUrl = backupUrl.getString(0);
-                }
+                audioUrl = dashAudioUrl(audio.getJSONObject(0));
             }
         }
 

@@ -560,6 +560,15 @@ public class LocalStreamProxy {
         if (targetUrl == null || targetUrl.length() == 0) return null;
         String result = null;
         try {
+        // A fresh HTTPS request for every 16-byte box header makes each TLS
+        // handshake dominate startup on older phones. Read a small prefix once
+        // and parse as many complete top-level headers as it contains.
+        byte[] prefix = readRange(targetUrl, 0, 4095);
+        result = findSidxRange(prefix);
+        if (result != null) {
+            Log.e(TAG, "probeIndexRange " + targetUrl + " -> " + result);
+            return result;
+        }
         long off = 0;
         for (int i = 0; i < 16; i++) {
             byte[] hdr = readRange(targetUrl, off, off + 15);
@@ -587,6 +596,32 @@ public class LocalStreamProxy {
         }
         Log.e(TAG, "probeIndexRange " + targetUrl + " -> " + result);
         return result;
+    }
+
+    private String findSidxRange(byte[] data) {
+        if (data == null) return null;
+        long off = 0;
+        while (off >= 0 && off + 8 <= data.length) {
+            int pos = (int) off;
+            long size = ((long) (data[pos] & 0xFF) << 24) | ((long) (data[pos + 1] & 0xFF) << 16)
+                    | ((long) (data[pos + 2] & 0xFF) << 8) | (long) (data[pos + 3] & 0xFF);
+            boolean sidx = data[pos + 4] == 's' && data[pos + 5] == 'i'
+                    && data[pos + 6] == 'd' && data[pos + 7] == 'x';
+            long header = 8;
+            if (size == 1) {
+                if (off + 16 > data.length) return null;
+                size = 0;
+                for (int k = 0; k < 8; k++) size = (size << 8) | (data[pos + 8 + k] & 0xFF);
+                header = 16;
+            } else if (size == 0) {
+                return null;
+            }
+            if (size < header || size > Long.MAX_VALUE - off) return null;
+            if (sidx) return off + "-" + (off + size - 1);
+            if (size > data.length - off) return null;
+            off += size;
+        }
+        return null;
     }
 
     /** 读远端的 [start,end] 字节区间并全部返回；失败返回 null。 */

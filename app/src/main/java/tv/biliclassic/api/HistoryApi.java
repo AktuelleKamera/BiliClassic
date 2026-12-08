@@ -126,12 +126,13 @@ public class HistoryApi {
     public static void report(final long aid, final long cid, final int progressMs) {
         if (SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PRIVACY_MODE, false)) return;
         if (aid == 0 || cid == 0) return;
-        tv.biliclassic.util.LocalHistoryStore.updateProgress(aid, cid, progressMs);
         final int progressSec = progressMs / 1000;
 
         new Thread(new Runnable() {
             public void run() {
                 try {
+                    android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+                    tv.biliclassic.util.LocalHistoryStore.updateProgress(aid, cid, progressMs);
                     String url = "https://api.bilibili.com/x/v2/history/report";
                     String cookie = SharedPreferencesUtil.getString("cookies", "");
 
@@ -153,6 +154,6 @@ public class HistoryApi {
                     NetWorkUtil.post(url, arg);
                 } catch (Exception e) {}
             }
-        }).start();
+        }, "HistoryReport").start();
     }
 }

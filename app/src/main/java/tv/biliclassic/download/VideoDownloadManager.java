@@ -17,6 +17,8 @@ import java.util.Queue;
 import java.util.List;
 import java.util.ArrayList;
 import tv.biliclassic.player.PlayerNetworkHeaders;
+import tv.biliclassic.util.ImageFileTransfer;
+import tv.biliclassic.util.ImageLoader;
 import tv.biliclassic.util.NetWorkUtil;
 import tv.biliclassic.util.WolfTls;
 import tv.biliclassic.util.WolfTlsConnection;
@@ -337,6 +339,12 @@ public class VideoDownloadManager {
                 wolf.setConnectTimeout(15000);
                 wolf.setReadTimeout(15000);
                 wolf.connect();
+                // 必须 2xx 才落盘：清晰度选错时 playurl 会返回错误 JSON，
+                // 不校验状态码就会把 142B 的报错 body 存成 video.mp4
+                long responseCode = wolf.getResponseCode();
+                if (responseCode < 200 || responseCode >= 300) {
+                    throw new Exception("服务器返回 HTTP " + responseCode + "（清晰度可能不可用）");
+                }
                 entry.totalBytes = wolf.getContentLength();
                 is = wolf.getInputStream();
             } else {
@@ -346,6 +354,10 @@ public class VideoDownloadManager {
                 conn.setConnectTimeout(15000);
                 conn.setReadTimeout(15000);
                 conn.connect();
+                long responseCode = conn.getResponseCode();
+                if (responseCode < 200 || responseCode >= 300) {
+                    throw new Exception("服务器返回 HTTP " + responseCode + "（清晰度可能不可用）");
+                }
                 entry.totalBytes = conn.getContentLength();
                 is = conn.getInputStream();
             }
@@ -360,6 +372,14 @@ public class VideoDownloadManager {
                 if (task.isCancelled()) throw new Exception("下载已取消");
                 task.waitIfPaused();
                 if (task.isCancelled()) throw new Exception("下载已取消");
+                if (total == 0 && len > 0 && buffer[0] == '{') {
+                    // 双保险：错误 JSON（如 {"code":-404,...}）不是视频数据
+                    byte[] head = new byte[Math.min(len, 256)];
+                    System.arraycopy(buffer, 0, head, 0, head.length);
+                    if (new String(head, "UTF-8").contains("\"code\"")) {
+                        throw new Exception("服务器返回错误而非视频数据（清晰度可能不可用）");
+                    }
+                }
                 fos.write(buffer, 0, len);
                 total += len;
                 entry.downloadedBytes = total;
@@ -376,15 +396,29 @@ public class VideoDownloadManager {
                 }
             }
             fos.flush();
+            // 长度核对：响应带 Content-Length 时，截断/空 body 都算失败
+            if (entry.totalBytes > 0 && total != entry.totalBytes) {
+                throw new Exception("下载数据不完整（" + total + "/" + entry.totalBytes + " 字节）");
+            }
+            if (total < 1024) {
+                throw new Exception("下载内容过小，不是有效视频（" + total + " 字节）");
+            }
         } finally {
             if (fos != null) { try { fos.close(); } catch (Exception e) {} }
             if (is != null) { try { is.close(); } catch (Exception e) {} }
             if (wolf != null) { try { wolf.disconnect(); } catch (Exception e) {} }
             if (conn != null) { conn.disconnect(); }
+            // 失败/取消时清理半成品，避免残留 .tmp 被误认为可播
+            if (tmpFile.exists()) {
+                boolean ok = tmpFile.delete();
+                if (!ok) tmpFile.deleteOnExit();
+            }
         }
 
-        tmpFile.renameTo(videoFile);
-        entry.downloadedBytes = entry.totalBytes;
+        if (!tmpFile.renameTo(videoFile)) {
+            throw new Exception("文件保存失败（无法重命名临时文件）");
+        }
+        entry.downloadedBytes = entry.totalBytes > 0 ? entry.totalBytes : videoFile.length();
         entry.isCompleted = true;
         env.saveEntry(entry);
     }
@@ -396,9 +430,7 @@ public class VideoDownloadManager {
         VideoDownloadEntry entry = task.entry;
         if (entry.coverUrl == null || entry.coverUrl.length() == 0) return;
 
-        HttpURLConnection conn = null;
-        InputStream is = null;
-        FileOutputStream fos = null;
+        File verified = null;
         try {
             VideoDownloadEnvironment env = new VideoDownloadEnvironment(
                     mDownloadDir, entry.avid, entry.page);
@@ -409,28 +441,23 @@ public class VideoDownloadManager {
                 coverUrl = "http://" + coverUrl.substring(8);
             }
 
-            conn = (HttpURLConnection) new URL(coverUrl).openConnection();
-            conn.setConnectTimeout(12000);
-            conn.setReadTimeout(12000);
-            PlayerNetworkHeaders.apply(conn);
-            conn.connect();
+            verified = ImageLoader.downloadVerifiedFile(coverUrl, coverFile.getParentFile(), 12000,
+                    ImageFileTransfer.MAX_IMAGE_BYTES);
+            if (verified == null) return;
 
-            is = conn.getInputStream();
             BitmapFactory.Options options = new BitmapFactory.Options();
             options.inSampleSize = 2;
             options.inPreferredConfig = Bitmap.Config.RGB_565;
-            Bitmap bitmap = BitmapFactory.decodeStream(is, null, options);
+            Bitmap bitmap = BitmapFactory.decodeFile(verified.getAbsolutePath(), options);
             if (bitmap != null && !bitmap.isRecycled()) {
-                fos = new FileOutputStream(coverFile);
-                bitmap.compress(Bitmap.CompressFormat.JPEG, 80, fos);
-                fos.flush();
+                try { ImageLoader.saveJpeg(bitmap, coverFile, 80); }
+                finally { bitmap.recycle(); }
             }
         } catch (Exception e) {
             e.printStackTrace();
+        } catch (OutOfMemoryError ignored) {
         } finally {
-            if (fos != null) { try { fos.close(); } catch (Exception e) {} }
-            if (is != null) { try { is.close(); } catch (Exception e) {} }
-            if (conn != null) { conn.disconnect(); }
+            if (verified != null) verified.delete();
         }
     }
 
