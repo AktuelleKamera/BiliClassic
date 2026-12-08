@@ -14,7 +14,7 @@ public final class SimpleDanmakuTexturePresenterFactory {
     private SimpleDanmakuTexturePresenterFactory() {
     }
 
-    public static View create(Context context, SimpleDanmakuEngine engine) {
-        return new SimpleDanmakuTexturePresenter(context, engine);
+    public static View create(Context context, SimpleDanmakuEngine engine, int gles) {
+        return new SimpleDanmakuTexturePresenter(context, engine, gles);
     }
 }

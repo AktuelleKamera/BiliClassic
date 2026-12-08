@@ -28,12 +28,17 @@ public final class DiagLogger {
         return sEnabled;
     }
 
+    public static boolean hasSink() {
+        return sSink != null;
+    }
+
     public static void diag(String tag, String msg) {
-        if (sSink == null) {
+        LogSink sink = sSink;
+        if (sink == null) {
             return;
         }
         try {
-            sSink.log(tag, msg);
+            sink.log(tag, msg);
         } catch (Throwable t) {
             // 诊断日志写入失败不影响播放
         }

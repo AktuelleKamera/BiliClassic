@@ -19,13 +19,14 @@ package master.flame.danmaku.controller;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.Canvas;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Message;
 import android.os.SystemClock;
 import android.util.DisplayMetrics;
-
-import java.util.LinkedList;
+import android.view.Display;
+import android.view.WindowManager;
 
 import master.flame.danmaku.danmaku.model.AbsDisplayer;
 import master.flame.danmaku.danmaku.model.BaseDanmaku;
@@ -34,14 +35,17 @@ import master.flame.danmaku.danmaku.model.GlobalFlagValues;
 import master.flame.danmaku.danmaku.model.IDanmakus;
 import master.flame.danmaku.danmaku.model.IDisplayer;
 import master.flame.danmaku.danmaku.model.android.AndroidDisplayer;
+import master.flame.danmaku.danmaku.model.android.DanmakuContext;
 import master.flame.danmaku.danmaku.model.android.DanmakuGlobalConfig;
 import master.flame.danmaku.danmaku.parser.BaseDanmakuParser;
 import master.flame.danmaku.danmaku.parser.DanmakuFactory;
 import master.flame.danmaku.danmaku.renderer.IRenderer.RenderingState;
 import master.flame.danmaku.danmaku.util.AndroidUtils;
+import master.flame.danmaku.ui.widget.DanmakuView;
+import master.flame.danmaku.util.DanmakuCompat;
 import tv.cjump.jni.DeviceUtils;
 
-public class DrawHandler extends Handler {
+public class DrawHandler extends Handler implements DanmakuCompat.FrameListener {
 
     public interface Callback {
         public void prepared();
@@ -119,11 +123,29 @@ public class DrawHandler extends Handler {
 
     private static final int MAX_RECORD_SIZE = 500;
 
-    private LinkedList<Long> mDrawTimes = new LinkedList<Long>();
+    private final FrameTimeHistory mDrawTimes = new FrameTimeHistory(MAX_RECORD_SIZE);
 
     private UpdateThread mThread;
 
-    private final boolean mUpdateInNewThread;
+    private boolean mUpdateInNewThread;
+
+
+    private final boolean mThreadConfined;
+
+    private DanmakuContext mDanmakuContext = DanmakuContext.legacy();
+
+    // vsync 帧驱动（API≥16 且高刷屏时启用）：帧回调来自 Choreographer，
+    // 帧时机与屏幕刷新天然对齐；null 表示当前设备回落到旧节拍模式。
+    private DanmakuCompat.FrameTick mFrameTick;
+
+    // 是否启用 Choreographer vsync 驱动；在 PREPARE（DrawHandler 线程）时判定。
+    // FrameTick 构造失败（无 Looper 等）时回落 false。
+    private boolean mUseChoreographer;
+
+    // 设备刷新率（Hz），ensureFrameTick 时测定；检测失败时回落 60。
+    private float mDeviceRefreshRate = 60f;
+
+    private static int sSdkInt = -1;
 
     private long mCordonTime = 30;
     
@@ -143,6 +165,7 @@ public class DrawHandler extends Handler {
     private static final int DIAG_FRAME_INTERVAL = 30;
 
     private void diagDraw(long drawMs) {
+        if (!master.flame.danmaku.util.DiagLogger.hasSink()) return;
         // 是否写文件由 sink（App 层注入的 LogFileUtil）自行判断，
         // 这里不依赖 DiagLogger.enabled 开关，避免两套开关不同步导致抓不到日志
         mDiagFrameCount++;
@@ -176,9 +199,22 @@ public class DrawHandler extends Handler {
 
     private boolean mIdleSleep;
 
+    private final boolean mPaceVideoClockView;
+    private final boolean mDisplayPriorityUpdateThread;
+
     public DrawHandler(Looper looper, IDanmakuViewController view, boolean danmakuVisibile) {
+        this(looper, view, danmakuVisibile, false);
+    }
+
+    public DrawHandler(Looper looper, IDanmakuViewController view, boolean danmakuVisibile,
+                       boolean threadConfined) {
         super(looper);
-        mUpdateInNewThread = (Runtime.getRuntime().availableProcessors() > 3);
+        mThreadConfined = threadConfined;
+        mPaceVideoClockView = getSdkInt() >= 19 && view instanceof DanmakuView
+                && ((DanmakuView) view).usesVideoClockFramePacing();
+        mDisplayPriorityUpdateThread = getSdkInt() >= 19 && view instanceof DanmakuView
+                && ((DanmakuView) view).usesDisplayPriorityUpdateThread();
+        mUpdateInNewThread = Runtime.getRuntime().availableProcessors() > 3;
         mIdleSleep = !DeviceUtils.isProblemBoxDevice();
         bindView(view);
         if(danmakuVisibile){
@@ -193,6 +229,108 @@ public class DrawHandler extends Handler {
         this.mDanmakuView = view;
     }
 
+    /**
+     * 帧驱动模式判定与 FrameTick 构造（PREPARE 时在 DrawHandler 线程调用）。
+     * Choreographer 驱动的启用条件（全部满足）：
+     *  - API≥16（FrameTick 类含 API 16 API，低版本不加载，防 VerifyError）
+     *  - 屏幕刷新率 > 60Hz（60Hz 及以下维持旧节拍，行为与历史版本一致）
+     * 任一不满足回落旧模式，老设备零行为变化。
+     */
+    private void ensureFrameTick() {
+        if (mFrameTick != null) {
+            return;
+        }
+        mDeviceRefreshRate = getDeviceRefreshRate(
+                mDanmakuView != null ? mDanmakuView.getContext() : null);
+        boolean apiSupportsChoreographer = getSdkInt() >= 16;
+        boolean highRefresh = mDanmakuContext.isRefreshRateAware() && mDeviceRefreshRate > 60f;
+        byte updateMethod = mDanmakuContext.getUpdateMethod();
+        if (updateMethod == DanmakuContext.UPDATE_METHOD_AUTO) {
+            mUpdateInNewThread = Runtime.getRuntime().availableProcessors() > 3;
+            mUseChoreographer = apiSupportsChoreographer && highRefresh;
+        } else if (updateMethod == DanmakuContext.UPDATE_METHOD_NEW_THREAD) {
+            mUpdateInNewThread = true;
+            mUseChoreographer = false;
+        } else if (updateMethod == DanmakuContext.UPDATE_METHOD_HANDLER) {
+            mUpdateInNewThread = false;
+            mUseChoreographer = false;
+        } else {
+            // Explicit Choreographer mode is the modern default. On API<16 or when high-refresh
+            // timing is disabled for a >60Hz display, preserve the old CPU-count fallback.
+            mUseChoreographer = apiSupportsChoreographer
+                    && (mDeviceRefreshRate <= 60f || mDanmakuContext.isRefreshRateAware());
+            mUpdateInNewThread = !mUseChoreographer
+                    && Runtime.getRuntime().availableProcessors() > 3;
+        }
+        if (mUseChoreographer) {
+            try {
+                mFrameTick = new DanmakuCompat.FrameTick(this);
+            } catch (Throwable t) {
+                mFrameTick = null;
+                mUseChoreographer = false;
+                mUpdateInNewThread = Runtime.getRuntime().availableProcessors() > 3;
+                mDeviceRefreshRate = 60f;
+            }
+        } else {
+            mFrameTick = null;
+            mUseChoreographer = false;
+        }
+        if (mThreadConfined && !mUseChoreographer) mUpdateInNewThread = false;
+    }
+
+    private static int getSdkInt() {
+        if (sSdkInt < 0) {
+            try {
+                sSdkInt = Build.VERSION.class.getField("SDK_INT").getInt(null);
+            } catch (Exception e) {
+                try {
+                    sSdkInt = Integer.parseInt(Build.VERSION.SDK);
+                } catch (Exception e2) {
+                    sSdkInt = 0;
+                }
+            }
+        }
+        return sSdkInt;
+    }
+
+    /** Choreographer vsync 回调：只发 UPDATE 消息，绘制在 DrawHandler 线程同步执行。 */
+    @Override
+    public void onFrame(long frameTimeNanos) {
+        sendEmptyMessage(UPDATE);
+    }
+
+    /**
+     * 读取设备屏幕刷新率（Hz）。Display.getRefreshRate 为 API 14 新增，工程 minSdk 9，
+     * 因此用反射调用（init 时一次性调用，无每帧开销）；任何异常回落 60Hz。
+     * 返回值恒 > 0，供后续 1000/rate 换算帧间隔使用。
+     */
+    private static float getDeviceRefreshRate(Context context) {
+        float rate = 60f;
+        try {
+            Display display = null;
+            if (context != null) {
+                Object wm = context.getSystemService(Context.WINDOW_SERVICE);
+                if (wm instanceof WindowManager) {
+                    display = ((WindowManager) wm).getDefaultDisplay();
+                }
+            }
+            if (display == null) {
+                return rate;
+            }
+            java.lang.reflect.Method m = Display.class.getMethod("getRefreshRate");
+            Object result = m.invoke(display);
+            if (result instanceof Float) {
+                float r = (Float) result;
+                if (r >= 30f && r <= 360f) {
+                    rate = r;
+                }
+            }
+        } catch (Throwable t) {
+            // API<14 或 ROM 异常：回落 60Hz
+        }
+        return rate;
+    }
+
     public void setParser(BaseDanmakuParser parser) {
         mParser = parser;
     }
@@ -205,8 +343,16 @@ public class DrawHandler extends Handler {
         mClock = clock;
     }
 
+    public void setDanmakuContext(DanmakuContext context) {
+        mDanmakuContext = context != null ? context : DanmakuContext.legacy();
+    }
+
     public void quit() {
         sendEmptyMessage(QUIT);
+    }
+
+    public void quit(Runnable cleanup) {
+        obtainMessage(QUIT, cleanup).sendToTarget();
     }
 
     public boolean isStop() {
@@ -221,6 +367,8 @@ public class DrawHandler extends Handler {
                 if (mParser == null || !mDanmakuView.isViewReady()) {
                     sendEmptyMessageDelayed(PREPARE, 100);
                 } else {
+                    // FrameTick 持有本线程的 Choreographer，必须在此线程构造
+                    ensureFrameTick();
                     prepare(new Runnable() {
                         @Override
                         public void run() {
@@ -232,13 +380,19 @@ public class DrawHandler extends Handler {
                     });
                 }
                 break;
+            case SEEK_POS:
             case START:
-                Long startTime = (Long) msg.obj;
-                if (startTime != null) {
-                    pausedPosition = startTime;
-                } else {
-                    pausedPosition = 0;
+                Long position = (Long) msg.obj;
+                pausedPosition = position != null ? position : 0L;
+                if (what == SEEK_POS) {
+                    quitFlag = true;
+                    quitUpdateThread();
+                    removeFrameCallback();
+                    removeMessages(UPDATE);
+                    timer.update(pausedPosition);
+                    if (drawTask != null) drawTask.seek(pausedPosition);
                 }
+                // Resume in this message, never behind a later PAUSE.
             case RESUME:
                 quitFlag = false;
                 if (mReady) {
@@ -246,7 +400,6 @@ public class DrawHandler extends Handler {
                     mDrawTimes.clear();
                     mTimeBase = System.currentTimeMillis() - pausedPosition;
                     timer.update(pausedPosition);
-                    removeMessages(RESUME);
                     sendEmptyMessage(UPDATE);
                     drawTask.start();
                     notifyRendering();
@@ -255,21 +408,10 @@ public class DrawHandler extends Handler {
                     sendEmptyMessageDelayed(RESUME, 100);
                 }
                 break;
-            case SEEK_POS:
-                quitFlag = true;
-                quitUpdateThread();
-                Long position = (Long) msg.obj;
-                long deltaMs = position - timer.currMillisecond;
-                mTimeBase -= deltaMs;
-                timer.update(System.currentTimeMillis() - mTimeBase);
-                if (drawTask != null)
-                    drawTask.seek(timer.currMillisecond);
-                pausedPosition = timer.currMillisecond;
-                removeMessages(RESUME);
-                sendEmptyMessage(RESUME);
-                break;
             case UPDATE:
-                if (mUpdateInNewThread) {
+                if (mUseChoreographer) {
+                    updateInChoreographer();
+                } else if (mUpdateInNewThread && !mThreadConfined) {
                     updateInNewThread();
                 } else {
                     updateInCurrentThread();
@@ -330,8 +472,12 @@ public class DrawHandler extends Handler {
                     notifyRendering();
                     quitUpdateThread();
                 }
+                // PAUSE 与 QUIT 共享段：注销 vsync 回调（覆盖直接 quit() 不经过
+                // PAUSE 的路径）。FrameTick 仅在本线程使用，无跨线程问题。
+                removeFrameCallback();
                 pausedPosition = timer.currMillisecond;
                 if (what == QUIT){
+                    if (msg.obj instanceof Runnable) ((Runnable) msg.obj).run();
                     if (this.drawTask != null){
                         this.drawTask.quit();
                     }
@@ -366,6 +512,16 @@ public class DrawHandler extends Handler {
         }
     }
 
+    /**
+     * 注销 vsync 回调（PAUSE/QUIT 与空闲休眠路径调用）。
+     * FrameTick 仅在带 Looper 的 DrawHandler 线程上构造/注销，无跨线程问题。
+     */
+    private void removeFrameCallback() {
+        if (mFrameTick != null) {
+            mFrameTick.remove();
+        }
+    }
+
     private void quitUpdateThread() {
         if (mThread != null) {
             synchronized (drawTask) {
@@ -383,6 +539,53 @@ public class DrawHandler extends Handler {
                 e.printStackTrace();
             }
             mThread = null;
+        }
+    }
+
+    /**
+     * Choreographer vsync 驱动的帧循环（API≥16 且高刷屏启用）。
+     * 与自驱动模式的差异：帧时机由屏幕 vsync 决定（120Hz 屏上每 8.33ms 一帧），
+     * 不再用 sendEmptyMessage(Delayed) 节拍；时间推进仍走 syncTimer 平滑分摊，
+     * 弹幕时钟按真实帧间隔推进，高刷屏上动画步长自动变小、不再 60fps 封顶。
+     * Choreographer 帧回调是一次性的，须在每帧开头重新注册保证循环不断流。
+     */
+    private void updateInChoreographer() {
+        if (quitFlag || mFrameTick == null) {
+            return;
+        }
+        // 同一 vsync 内可能堆积多条 UPDATE（帧回调与 notifyRendering 同时触发）：
+        // 只处理一条，避免重复绘制与重复 post 引发回调级联
+        removeMessages(UPDATE);
+        // 先注册下一帧再干活：d<0、空闲休眠等 early-return 路径不断流；
+        // 进入等待态时由 waitRendering 前的 removeFrameCallback 取消已注册回调
+        mFrameTick.post();
+        // 注意：本工程的 mTimeBase/syncTimer 均基于 currentTimeMillis（非上游的
+        // uptimeMillis），帧循环时钟源必须与其一致，否则弹幕时间轴偏移开机时长
+        long startMS = System.currentTimeMillis();
+        long d = syncTimer(startMS);
+        if (d < 0) {
+            // 计时超前（时钟回拨/seek 抖动）：本帧跳过绘制，等下一 vsync
+            return;
+        }
+        d = mDanmakuView.drawDanmakus();
+        diagDraw(d);
+        if (d > mCordonTime2) {
+            // 绘制耗时异常（通常是 DanmakuView 等待 UI 线程）：
+            // 立即补齐时钟并重置渲染耗时统计，避免平滑分摊把延迟摊到后续帧
+            if (!usesVideoClockViewPacing()) timer.add(d);
+            mDrawTimes.clear();
+        }
+        if (!mDanmakusVisible) {
+            removeFrameCallback();
+            waitRendering(INDEFINITE_TIME);
+            return;
+        } else if (mRenderingState.nothingRendered && mIdleSleep) {
+            long dTime = mRenderingState.endTime - timer.currMillisecond;
+            if (dTime > 500) {
+                removeFrameCallback();
+                waitRendering(dTime - 10);
+                return;
+            }
         }
     }
 
@@ -425,6 +628,10 @@ public class DrawHandler extends Handler {
         mThread = new UpdateThread("DFM Update") {
             @Override
             public void run() {
+                if (mDisplayPriorityUpdateThread) {
+                    try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY); }
+                    catch (Throwable ignored) {}
+                }
                 long lastTime = System.currentTimeMillis();
                 long dTime = 0;
                 while (!isQuited() && !quitFlag) {
@@ -467,12 +674,20 @@ public class DrawHandler extends Handler {
         // 时钟存在时用视频位置，否则用内部墙钟；下方平滑推进逻辑照旧，
         // 这样既跟随倍速（视频位置的推进速率），又不会因位置粒度粗而抖动
         long time = (mClock != null) ? mClock.getCurrentTime() : (startMS - mTimeBase);
-        if (!mDanmakusVisible || mRenderingState.nothingRendered || mInWaitingState) {
+        if (usesVideoClockViewPacing()) {
+            // The previous frame's completion interval includes UI scheduling time.
+            // Using it as media progression feeds missed vsyncs back into the clock.
+            // Explicit start/seek already initialize timer on the new timeline.
+            long current = timer.currMillisecond;
+            d = Math.max(0L, time - current);
+            timer.update(current + d);
+            mRemainingTime = 0;
+        } else if (!mDanmakusVisible || mRenderingState.nothingRendered || mInWaitingState) {
             timer.update(time);
             mRemainingTime = 0;
         } else {
             long gapTime = time - timer.currMillisecond;
-            long averageTime = Math.max(mFrameUpdateRate, getAverageRenderingTime());
+            long averageTime = Math.max(mFrameUpdateRate, mDrawTimes.average());
             if (gapTime > 2000 || mRenderingState.consumingTime > mCordonTime || averageTime > mCordonTime) {
                 d = gapTime;
                 gapTime = 0;
@@ -481,7 +696,10 @@ public class DrawHandler extends Handler {
                 d = Math.max(mFrameUpdateRate, d);
                 d = Math.min(mCordonTime, d);
                 long a = d - mLastDeltaTime;
-                if (a > 3 && a < 8  && mLastDeltaTime >= mFrameUpdateRate && mLastDeltaTime <= mCordonTime) {
+                long jitterLow = Math.max(1, mFrameUpdateRate * 3 / 16);
+                long jitterHigh = Math.max(jitterLow + 1, mFrameUpdateRate * 8 / 16);
+                if (a > jitterLow && a < jitterHigh
+                        && mLastDeltaTime >= mFrameUpdateRate && mLastDeltaTime <= mCordonTime) {
                     d = mLastDeltaTime;
                 }
                 gapTime -= d;
@@ -497,6 +715,19 @@ public class DrawHandler extends Handler {
         mInSyncAction = false;
         return d;
     }
+
+    private boolean usesVideoClockViewPacing() {
+        return mPaceVideoClockView && mClock != null;
+    }
+
+    public long getFrameTime() {
+        return timer.currMillisecond;
+    }
+
+    public long getFrameSourceTime() {
+        return mClock != null ? mClock.getCurrentTime() : getFrameTime();
+    }
+
     
     private void syncTimerIfNeeded() {
         if (mInWaitingState) {
@@ -505,13 +736,17 @@ public class DrawHandler extends Handler {
     }
     
     private void initRenderingConfigs() {
+        // AUTO 及其 legacy 行为下按刷新率适配帧间隔；现代显式 Context 可关闭此项。
+        // 帧间隔向下取整，确保 syncTimer 的推进下限不高于真实 vsync 间隔。
         long averageFrameConsumingTime = 16;
+        if (mDanmakuContext.isRefreshRateAware() && mDeviceRefreshRate > 60f) {
+            long frameMs = (long) (1000f / mDeviceRefreshRate);
+            averageFrameConsumingTime = Math.max(4, Math.min(16, frameMs));
+        }
         mCordonTime = Math.max(33, (long) (averageFrameConsumingTime * 2.5f));
         mCordonTime2 = mCordonTime * 2;
-        mFrameUpdateRate = Math.max(16, averageFrameConsumingTime / 15 * 15);
+        mFrameUpdateRate = averageFrameConsumingTime;
         mThresholdTime = mFrameUpdateRate + 3;
-//        Log.i("DrawHandler", "initRenderingConfigs test-fps:" + averageFrameConsumingTime + "ms,mCordonTime:"
-//                + mCordonTime + ",mFrameRefreshingRate:" + mFrameUpdateRate);
     }
 
     private void prepare(final Runnable runnable) {
@@ -563,11 +798,20 @@ public class DrawHandler extends Handler {
         mDisp.resetSlopPixel(DanmakuGlobalConfig.DEFAULT.scaleTextSize);
         mDisp.setHardwareAccelerated(isHardwareAccelerated);
 
+        boolean batchViewCache = isHardwareAccelerated && mDanmakuView instanceof DanmakuView
+                && ((DanmakuView) mDanmakuView).usesBatchedViewCache();
+        boolean catchUpCache = getSdkInt() >= 19 && isHardwareAccelerated && mDanmakuView instanceof DanmakuView
+                && ((DanmakuView) mDanmakuView).usesCacheCatchUp();
+        boolean indexViewCache = getSdkInt() >= 19 && isHardwareAccelerated && mDanmakuView instanceof DanmakuView
+                && ((DanmakuView) mDanmakuView).usesExactCacheIndex();
+        boolean backgroundCacheThread = isHardwareAccelerated && mDanmakuView instanceof DanmakuView
+                && ((DanmakuView) mDanmakuView).usesBackgroundCacheThread();
         IDrawTask task = useDrwaingCache ? new CacheManagingDrawTask(timer, mDisp,
-                taskListener, 1024 * 1024 * AndroidUtils.getMemoryClass(context) / 3)
+                 taskListener, 1024 * 1024 * AndroidUtils.getMemoryClass(context) / 3,
+                 batchViewCache, catchUpCache, indexViewCache, backgroundCacheThread, mThreadConfined)
                 : new DrawTask(timer, mDisp, taskListener);
-        task.setParser(mParser);
-        task.prepare();
+            task.setParser(mParser);
+            task.prepare();
         obtainMessage(NOTIFY_DISP_SIZE_CHANGED, false).sendToTarget();
         return task;
     }
@@ -631,6 +875,27 @@ public class DrawHandler extends Handler {
         return mRenderingState;
     }
     
+    public RenderingState drawBitmaps(AndroidDisplayer.BitmapTarget target, int width, int height) {
+        if (drawTask == null) return mRenderingState;
+        AndroidDisplayer displayer = (AndroidDisplayer) mDisp;
+        displayer.setBitmapTarget(target, width, height);
+        try {
+            mRenderingState.set(drawTask.draw(displayer));
+            recordRenderingTime();
+            return mRenderingState;
+        } finally {
+            displayer.setBitmapTarget(null, width, height);
+        }
+    }
+
+    public RenderingState drawOpeningBitmaps(AndroidDisplayer.BitmapTarget target, int width, int height,
+                                              long position) {
+        // Equality is outside the DFM visibility interval, so sample just inside it.
+        // This runs on the owning Looper before START; it does not start the clock.
+        timer.update(position + 1);
+        return drawBitmaps(target, width, height);
+    }
+
     private void notifyRendering() {
         if (!mInWaitingState) {
             return;
@@ -639,10 +904,11 @@ public class DrawHandler extends Handler {
             drawTask.requestClear();
         }
         mSkipFrames = 0;
-        if (mUpdateInNewThread) {
-            synchronized (this) {
-                mDrawTimes.clear();
-            }
+        // Choreographer 模式没有独立 Update 线程，唤醒必须走 UPDATE 消息
+        // （mUpdateInNewThread 分支的 drawTask.notifyAll() 会通知到无人等待的锁，
+        //   循环永久停摆），因此即使多核设备也强制走消息分支。
+        if (mUpdateInNewThread && !mUseChoreographer) {
+            mDrawTimes.clear();
             synchronized (drawTask) {
                 drawTask.notifyAll();
             }
@@ -657,7 +923,10 @@ public class DrawHandler extends Handler {
     private void waitRendering(long dTime) {
         mRenderingState.sysTime = System.currentTimeMillis();
         mInWaitingState = true;
-        if (mUpdateInNewThread) {
+        // 与 notifyRendering 对称：Choreographer 模式走消息分支（定时 NOTIFY_RENDERING
+        // 醒来后发 UPDATE 重启帧循环），绝不能在 DrawHandler 线程上 drawTask.wait()——
+        // 该线程还承担帧循环，阻塞后无人处理消息队列。
+        if (mUpdateInNewThread && !mUseChoreographer) {
             try {
                 synchronized (drawTask) {
                     if (dTime == INDEFINITE_TIME) {
@@ -682,22 +951,8 @@ public class DrawHandler extends Handler {
         }
     }
 
-    private synchronized long getAverageRenderingTime() {
-        int frames = mDrawTimes.size();
-        if(frames <= 0)
-            return 0;
-        long dtime = mDrawTimes.getLast() - mDrawTimes.getFirst();
-        return dtime / frames;
-    }
-
-    private synchronized void recordRenderingTime() {
-        long lastTime = System.currentTimeMillis();
-        mDrawTimes.addLast(lastTime);
-        int frames = mDrawTimes.size();
-        if (frames > MAX_RECORD_SIZE) {
-            mDrawTimes.removeFirst();
-            frames = MAX_RECORD_SIZE;
-        }
+    private void recordRenderingTime() {
+        mDrawTimes.add(System.currentTimeMillis());
     }
     
     public IDisplayer getDisplayer(){

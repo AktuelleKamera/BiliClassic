@@ -28,7 +28,7 @@ public class DrawingCache implements IDrawingCache<DrawingCacheHolder>, Poolable
     }
 
     @Override
-    public void erase() {
+    public synchronized void erase() {
         mHolder.erase();
     }
 
@@ -42,7 +42,7 @@ public class DrawingCache implements IDrawingCache<DrawingCacheHolder>, Poolable
     }
 
     @Override
-    public void destroy() {
+    public synchronized void destroy() {
         if (mHolder != null) {
             mHolder.recycle();
         }

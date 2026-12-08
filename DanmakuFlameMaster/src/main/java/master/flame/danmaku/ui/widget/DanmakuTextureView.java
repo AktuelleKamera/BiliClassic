@@ -35,10 +35,11 @@ import java.util.Locale;
 import master.flame.danmaku.controller.DrawHandler;
 import master.flame.danmaku.controller.DrawHandler.Callback;
 import master.flame.danmaku.controller.DrawHelper;
-import master.flame.danmaku.controller.IDanmakuView;
+import master.flame.danmaku.controller.IDanmakuViewContext;
 import master.flame.danmaku.controller.IDanmakuViewController;
 import master.flame.danmaku.danmaku.model.BaseDanmaku;
 import master.flame.danmaku.danmaku.model.IDanmakus;
+import master.flame.danmaku.danmaku.model.android.DanmakuContext;
 import master.flame.danmaku.danmaku.parser.BaseDanmakuParser;
 import master.flame.danmaku.danmaku.renderer.IRenderer.RenderingState;
 
@@ -49,18 +50,20 @@ import master.flame.danmaku.danmaku.renderer.IRenderer.RenderingState;
  *
  */
 @SuppressLint("NewApi")
-public class DanmakuTextureView extends TextureView implements IDanmakuView, IDanmakuViewController,
+public class DanmakuTextureView extends TextureView implements IDanmakuViewContext, IDanmakuViewController,
         TextureView.SurfaceTextureListener {
 
     public static final String TAG = "DanmakuTextureView";
 
     private Callback mCallback;
 
+    private DanmakuContext mDanmakuContext = DanmakuContext.legacy();
+
     private HandlerThread mHandlerThread;
 
-    private DrawHandler handler;
+    protected volatile DrawHandler handler;
 
-    private boolean isSurfaceCreated;
+    private volatile boolean isSurfaceCreated;
 
     private boolean mEnableDanmakuDrwaingCache = true;
 
@@ -187,7 +190,7 @@ public class DanmakuTextureView extends TextureView implements IDanmakuView, IDa
 
     private void stopDraw() {
         if (handler != null) {
-            handler.quit();
+            stopDrawHandler(handler);
             handler = null;
         }
         if (mHandlerThread != null) {
@@ -234,18 +237,42 @@ public class DanmakuTextureView extends TextureView implements IDanmakuView, IDa
         return mHandlerThread.getLooper();
     }
 
+    protected void stopDrawHandler(DrawHandler owner) {
+        owner.quit();
+    }
+
+    protected DrawHandler createDrawHandler(Looper looper, boolean visible) {
+        return new DrawHandler(looper, this, visible);
+    }
+
     private void prepare() {
         if (handler == null)
-            handler = new DrawHandler(getLooper(mDrawingThreadType), this, mDanmakuVisible);
+            handler = createDrawHandler(getLooper(mDrawingThreadType), mDanmakuVisible);
+        handler.setDanmakuContext(mDanmakuContext);
         handler.setClock(mClock);
     }
 
     @Override
     public void prepare(BaseDanmakuParser parser) {
+        prepare(parser, DanmakuContext.legacy());
+    }
+
+    @Override
+    public void prepare(BaseDanmakuParser parser, DanmakuContext context) {
+        DanmakuContext nextContext = context != null ? context : DanmakuContext.legacy();
+        if (handler != null && mDanmakuContext != nextContext) {
+            stopDraw();
+        }
+        mDanmakuContext = nextContext;
         prepare();
         handler.setParser(parser);
         handler.setCallback(mCallback);
         handler.prepare();
+    }
+
+    @Override
+    public DanmakuContext getDanmakuContext() {
+        return mDanmakuContext;
     }
 
     @Override

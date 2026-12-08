@@ -29,6 +29,7 @@ import master.flame.danmaku.danmaku.model.IDanmakus;
 import master.flame.danmaku.danmaku.model.IDrawingCache;
 import master.flame.danmaku.danmaku.model.android.DanmakuGlobalConfig;
 import master.flame.danmaku.danmaku.model.android.DanmakuGlobalConfig.DanmakuConfigTag;
+import master.flame.danmaku.danmaku.model.android.AndroidDisplayer;
 import master.flame.danmaku.danmaku.model.android.Danmakus;
 import master.flame.danmaku.danmaku.model.android.DrawingCache;
 import master.flame.danmaku.danmaku.model.android.DrawingCachePoolManager;
@@ -45,6 +46,12 @@ public class CacheManagingDrawTask extends DrawTask {
 
     private int mMaxCacheSize = 2;
 
+    private final boolean mBatchViewCache;
+    private final boolean mCatchUpCache;
+    private final boolean mIndexViewCache;
+    private final boolean mBackgroundCacheThread;
+    private final boolean mReadyBeforeCacheWarmup;
+
     private CacheManager mCacheManager;
 
     private DanmakuTimer mCacheTimer;
@@ -53,7 +60,18 @@ public class CacheManagingDrawTask extends DrawTask {
 
     public CacheManagingDrawTask(DanmakuTimer timer, AbsDisplayer<?> disp,
             TaskListener taskListener, int maxCacheSize) {
+        this(timer, disp, taskListener, maxCacheSize, false, false, false, false, false);
+    }
+
+    CacheManagingDrawTask(DanmakuTimer timer, AbsDisplayer<?> disp,
+            TaskListener taskListener, int maxCacheSize, boolean batchViewCache, boolean catchUpCache,
+            boolean indexViewCache, boolean backgroundCacheThread, boolean readyBeforeCacheWarmup) {
         super(timer, disp, taskListener);
+        mBatchViewCache = batchViewCache;
+        mCatchUpCache = catchUpCache;
+        mIndexViewCache = indexViewCache;
+        mBackgroundCacheThread = backgroundCacheThread;
+        mReadyBeforeCacheWarmup = readyBeforeCacheWarmup;
         NativeBitmapFactory.loadLibs();
         mMaxCacheSize = maxCacheSize;
         if (NativeBitmapFactory.isInNativeAlloc()) {
@@ -77,10 +95,20 @@ public class CacheManagingDrawTask extends DrawTask {
         mCacheManager.addDanmaku(danmaku);
     }
 
+    // 删除节流（上游 0.9.25 语义）：每 6 条移除才请求一次超时缓存清理，
+    // 避免弹幕密集时清理消息风暴占满缓存线程消息队列。
+    private int mRemainingCacheCount = 0;
+
     @Override
     protected void onDanmakuRemoved(BaseDanmaku danmaku) {
         super.onDanmakuRemoved(danmaku);
-        if (danmaku.hasDrawingCache()) {
+        if (mCacheManager != null) {
+            if (++mRemainingCacheCount > 5) {  // control frequency (it does not require very precise)
+                mCacheManager.requestClearTimeout();
+                mRemainingCacheCount = 0;
+            }
+        } else if (danmaku.hasDrawingCache()) {
+            // Without CacheManager, this task owns cache lifetime directly.
             if (danmaku.cache.hasReferences()) {
                 danmaku.cache.decreaseReference();
             } else {
@@ -145,6 +173,11 @@ public class CacheManagingDrawTask extends DrawTask {
     public void prepare() {
         assert (mParser != null);
         loadDanmakus(mParser);
+        if (mReadyBeforeCacheWarmup && mTaskListener != null) {
+            // GLES can rasterize cache misses while the cache thread warms up.
+            // Wait for the parsed timeline, not the first batch of bitmaps.
+            mTaskListener.ready();
+        }
         mCacheManager.begin();
     }
 
@@ -175,6 +208,10 @@ public class CacheManagingDrawTask extends DrawTask {
         private int mMaxSize;
 
         private int mRealSize;
+
+        private final ExactTextCacheIndex<DrawingCache> mExactIndex = mIndexViewCache
+                ? new ExactTextCacheIndex<DrawingCache>(1024) : null;
+        private volatile boolean mInvalidateExactIndex;
 
         private int mScreenSize = 3;
 
@@ -212,7 +249,9 @@ public class CacheManagingDrawTask extends DrawTask {
 
         public void begin() {
             if (mThread == null) {
-                mThread = new HandlerThread("DFM Cache-Building Thread");
+                mThread = new HandlerThread("DFM Cache-Building Thread",
+                        mBackgroundCacheThread ? android.os.Process.THREAD_PRIORITY_BACKGROUND
+                                : android.os.Process.THREAD_PRIORITY_DEFAULT);
                 mThread.start();
             }
             if (mHandler == null)
@@ -264,6 +303,7 @@ public class CacheManagingDrawTask extends DrawTask {
         }
 
         private void evictAll() {
+            if (mExactIndex != null) mExactIndex.clear();
             if (mCaches != null) {
                 IDanmakuIterator it = mCaches.iterator();
                 while(it.hasNext()) {
@@ -307,6 +347,7 @@ public class CacheManagingDrawTask extends DrawTask {
                     oldValue.cache = null;
                     return;
                 }
+                if (mExactIndex != null) mExactIndex.remove((DrawingCache) oldValue.cache);
                 mRealSize -= sizeOf(oldValue);
                 if (mRealSize < 0) {
                     mRealSize = 0;
@@ -348,16 +389,18 @@ public class CacheManagingDrawTask extends DrawTask {
             return true;
         }
 
-        private void clearTimeOutCaches() {
-            clearTimeOutCaches(mTimer.currMillisecond);
-        }
-
-        private void clearTimeOutCaches(long time) {
+        private boolean clearTimeOutCaches() {
             IDanmakuIterator it = mCaches.iterator();
+            long start = mCatchUpCache ? SystemClock.uptimeMillis() : 0;
+            int freed = 0;
             while (it.hasNext() && !mEndFlag) {
                 BaseDanmaku val = it.next();
                 if (val.isTimeOut()) {
-                    synchronized (mDrawingNotify) {
+                    if (mCatchUpCache) {
+                        if (freed >= 16 || SystemClock.uptimeMillis() - start >= 3) {
+                            return true;
+                        }
+                    } else synchronized (mDrawingNotify) {
                         try {
                             mDrawingNotify.wait(30);
                         } catch (InterruptedException e) {
@@ -367,39 +410,53 @@ public class CacheManagingDrawTask extends DrawTask {
                     }
                     entryRemoved(false, val, null);
                     it.remove();
+                    freed++;
                 } else {
                     break;
                 }
             }
+            return false;
         }
         
+        // 复用查找扫描上限（上游 0.9.25 CachingPolicy 默认值），避免缓存池
+        // 较大时在缓存构建线程执行无界 O(n) 扫描。
+        private static final int MAX_STRICT_REUSE_FINDS = 20;
+        private static final int MAX_LOOSE_REUSE_FINDS = 150;
+
         private BaseDanmaku findReuseableCache(BaseDanmaku refDanmaku,
-                boolean strictMode) {
+                boolean strictMode, boolean exactExtent) {
             IDanmakuIterator it = mCaches.iterator();
             int slopPixel = 0;
             if (!strictMode) {
                 slopPixel = mDisp.getSlopPixel() * 2;
             }
+            int maximumTimes = strictMode ? MAX_STRICT_REUSE_FINDS : MAX_LOOSE_REUSE_FINDS;
+            int expectedWidth = exactExtent ? (int) Math.ceil(refDanmaku.paintWidth) : 0;
+            int expectedHeight = exactExtent ? (int) Math.ceil(refDanmaku.paintHeight) : 0;
+            int count = 0;
             while (it.hasNext()) {
+                if (++count > maximumTimes) {
+                    break;
+                }
                 BaseDanmaku danmaku = it.next();
                 if (!danmaku.hasDrawingCache()) {
                     continue;
                 }
-                if (danmaku.paintWidth == refDanmaku.paintWidth
-                        && danmaku.paintHeight == refDanmaku.paintHeight
-                        && danmaku.underlineColor == refDanmaku.underlineColor
-                        && danmaku.borderColor == refDanmaku.borderColor
-                        && danmaku.textColor == refDanmaku.textColor
-                        && danmaku.text.equals(refDanmaku.text)) {
-                    return danmaku;
-                }
                 if (strictMode) {
+                    if (DanmakuUtils.isExactDrawingCacheMatch(danmaku, refDanmaku)) return danmaku;
                     continue;
                 }
+                // Loose reuse rewrites the bitmap; it must never take a live cache.
                 if (!danmaku.isTimeOut()) {
                     break;
                 }
                 if (danmaku.cache.hasReferences()) {
+                    continue;
+                }
+                if (exactExtent) {
+                    if (danmaku.cache.width() == expectedWidth && danmaku.cache.height() == expectedHeight) {
+                        return danmaku;
+                    }
                     continue;
                 }
                 float widthGap = danmaku.cache.width() - refDanmaku.paintWidth;
@@ -435,11 +492,14 @@ public class CacheManagingDrawTask extends DrawTask {
             
             public static final int DISPATCH_ACTIONS = 0x10;
 
-            private boolean mPause;
+            private volatile boolean mPause;
 
             private boolean mSeekedFlag;
 
-            private boolean mCancelFlag;
+            private volatile boolean mCancelFlag;
+
+            private final CacheBuildPacer mBuildPacer = mBatchViewCache || mCatchUpCache ? new CacheBuildPacer() : null;
+            private int mIndexedShares, mRasterized;
 
             public CacheHandler(android.os.Looper looper) {
                 super(looper);
@@ -473,7 +533,7 @@ public class CacheManagingDrawTask extends DrawTask {
                         if (repositioned)
                             mSeekedFlag = false;
                         if (mTaskListener != null && mReadyState == false) {
-                            mTaskListener.ready();
+                            if (!mReadyBeforeCacheWarmup) mTaskListener.ready();
                             mReadyState = true;
                         }
 //                        Log.i(TAG,"BUILD_CACHES:"+mCacheTimer.currMillisecond+":"+mTimer.currMillisecond);
@@ -483,7 +543,9 @@ public class CacheManagingDrawTask extends DrawTask {
                         addDanmakuAndBuildCache(item);
                         break;
                     case CLEAR_TIMEOUT_CACHES:
-                        clearTimeOutCaches();
+                        if (clearTimeOutCaches() && !mPause && !hasMessages(CLEAR_TIMEOUT_CACHES)) {
+                            sendEmptyMessageDelayed(CLEAR_TIMEOUT_CACHES, 16);
+                        }
                         break;
                     case SEEK:
                         Long seekMills = (Long) msg.obj;
@@ -497,12 +559,15 @@ public class CacheManagingDrawTask extends DrawTask {
                     case QUIT:
                         removeCallbacksAndMessages(null);
                         mPause = true;
+                        if (mExactIndex != null) android.util.Log.i("DfmGles", "dfmExactCache shares="
+                                + mIndexedShares + " rasterized=" + mRasterized);
                         evictAll();                        
                         clearCachePool();
                         this.getLooper().quit();
                         break;
                     case CLEAR_ALL_CACHES:
                         evictAll();
+                        mInvalidateExactIndex = false;
                         mCacheTimer.update(mTimer.currMillisecond - DanmakuFactory.MAX_DANMAKU_DURATION);
                         mSeekedFlag = true;
                         break;
@@ -537,15 +602,29 @@ public class CacheManagingDrawTask extends DrawTask {
                 }
                 
                 if (level >= 0.9f) {
+                    if (mCatchUpCache) {
+                        removeMessages(CLEAR_TIMEOUT_CACHES);
+                        sendEmptyMessage(CLEAR_TIMEOUT_CACHES);
+                        return 250;
+                    }
                     return 0;
                 }
                 // check cache time
                 long deltaTime = mCacheTimer.currMillisecond - mTimer.currMillisecond;
                 if (deltaTime < 0) {
-                    mCacheTimer.update(mTimer.currMillisecond);
-                    sendEmptyMessage(CLEAR_OUTSIDE_CACHES);
-                    sendEmptyMessage(BUILD_CACHES);
-                    return 0;
+                    if (canCatchUp()) {
+                        // Keep in-use and future bitmaps; resume from the first
+                        // missing item that can still be on screen.
+                        mCacheTimer.update(Math.max(mCacheTimer.currMillisecond,
+                                mTimer.currMillisecond - DanmakuFactory.MAX_DANMAKU_DURATION));
+                        sendEmptyMessage(BUILD_CACHES);
+                        return 250;
+                    } else {
+                        mCacheTimer.update(mTimer.currMillisecond);
+                        sendEmptyMessage(CLEAR_OUTSIDE_CACHES);
+                        sendEmptyMessage(BUILD_CACHES);
+                        return 0;
+                    }
                 } else if (deltaTime > doubleScreenDuration) {
                     return 0;
                 }
@@ -553,6 +632,10 @@ public class CacheManagingDrawTask extends DrawTask {
                 removeMessages(BUILD_CACHES);
                 sendEmptyMessage(BUILD_CACHES);
                 return 0;
+            }
+
+            private boolean canCatchUp() {
+                return mCatchUpCache && !DanmakuFilters.getDefault().hasOrderSensitivePrimaryFilter();
             }
 
             private void releaseDanmakuCache(BaseDanmaku item, DrawingCache cache) {
@@ -563,11 +646,46 @@ public class CacheManagingDrawTask extends DrawTask {
                 if (cache == null) {
                     return;
                 }
+                if (mExactIndex != null) mExactIndex.remove(cache);
                 cache.destroy();
                 mCachePool.release(cache);
             }
 
+            /**
+             * 预测量（上游 0.9.25 移植）：提前对下一窗口（前 1 屏 + 后 2 屏）弹幕
+             * 做 measure，把主绘制路径上的测量开销前移到缓存线程。
+             * 不在这里执行 filter：本工程的数量过滤器依赖真实 order/total 参数，
+             * 用预估参数标记 hasPassedFilter 会绕过 prepareCaches 中的正式过滤。
+             */
+            private void preMeasure() {
+                IDanmakus danmakus = null;
+                try {
+                    long begin = mTimer.currMillisecond;
+                    long end = begin + DanmakuFactory.MAX_DANMAKU_DURATION * 2;
+                    danmakus = danmakuList.subnew(begin - DanmakuFactory.MAX_DANMAKU_DURATION, end);
+                } catch (Exception e) {
+                    // 集合并发修改：下次 dispatch 会重试，无需处理
+                }
+                if (danmakus == null) {
+                    return;
+                }
+                IDanmakuIterator it = danmakus.iterator();
+                while (it.hasNext()) {
+                    if (mPause || mCancelFlag) {
+                        break;
+                    }
+                    BaseDanmaku item = it.next();
+                    if (item.hasPassedFilter() && item.isFiltered() && item.priority == 0) {
+                        continue;
+                    }
+                    if (!item.isMeasured()) {
+                        item.measure(mDisp);
+                    }
+                }
+            }
+
             private long prepareCaches(boolean repositioned) {
+                preMeasure();
                 long curr = mCacheTimer.currMillisecond;
                 long end = curr + DanmakuFactory.MAX_DANMAKU_DURATION * mScreenSize;
                 if (end < mTimer.currMillisecond) {
@@ -597,10 +715,11 @@ public class CacheManagingDrawTask extends DrawTask {
                 }
                 long deltaTime = first.time - mTimer.currMillisecond;
                 long sleepTime = 30 + 10 * deltaTime / DanmakuFactory.MAX_DANMAKU_DURATION;
-                sleepTime = Math.min(100, sleepTime);
-                if (repositioned) {
-                    sleepTime = 0;
-                }
+                sleepTime = Math.max(1, Math.min(100, sleepTime));
+                final CacheBuildPacer pacer = !repositioned && mBuildPacer != null
+                        && !DanmakuFilters.getDefault().hasOrderSensitivePrimaryFilter() ? mBuildPacer : null;
+                final boolean catchUp = !repositioned && canCatchUp();
+                if (pacer != null) pacer.reset();
                 
                 IDanmakuIterator itr = danmakus.iterator();
                 BaseDanmaku item = null;
@@ -617,7 +736,7 @@ public class CacheManagingDrawTask extends DrawTask {
                     }
                     item = itr.next();
                     
-                    if (last.time < mTimer.currMillisecond) {
+                    if (!catchUp && last.time < mTimer.currMillisecond) {
 //                        message = "break at last.time < mTimer.currMillisecond";
                         break;
                     }
@@ -626,7 +745,8 @@ public class CacheManagingDrawTask extends DrawTask {
                         continue;
                     }
                     
-                    if (repositioned == false && (item.isTimeOut() || !item.isOutside())) {
+                    if (!repositioned && (item.isTimeOut() || (!item.isOutside()
+                            && !(catchUp && item.hasPassedFilter())))) {
                         continue;
                     }
 
@@ -651,14 +771,22 @@ public class CacheManagingDrawTask extends DrawTask {
                     }
                     
                     if (!repositioned) {
-                        try {
-                            synchronized (mDrawingNotify) {
-                                mDrawingNotify.wait(sleepTime);
+                        long lead = item.time - mTimer.currMillisecond;
+                        if (pacer == null || !pacer.canBuildNow(SystemClock.uptimeMillis(),
+                                catchUp ? Math.max(1L, lead) : lead)) {
+                            try {
+                                synchronized (mDrawingNotify) {
+                                    if (!mPause && !mCancelFlag) mDrawingNotify.wait(sleepTime);
+                                }
+                            } catch (InterruptedException e) {
+                                Thread.currentThread().interrupt();
+                                break;
                             }
-                        } catch (InterruptedException e) {
-                            e.printStackTrace();
-                            break;
+                            if (pacer != null) pacer.beginBatch(SystemClock.uptimeMillis());
                         }
+                        if (mPause || mCancelFlag) break;
+                        if (catchUp && item.isTimeOut()) continue;
+                        if (pacer != null) pacer.onBuildStarted();
                     }
 
                     // build cache
@@ -714,17 +842,44 @@ public class CacheManagingDrawTask extends DrawTask {
                 return true;
             }
 
+            private ExactTextCacheIndex.Key exactKey(BaseDanmaku item) {
+                if (mExactIndex == null || mInvalidateExactIndex || !AndroidDisplayer.usesSimpleTextRasterizer()) {
+                    return null;
+                }
+                if (item.paintWidth > mDisp.getMaximumCacheWidth()
+                        || item.paintHeight > mDisp.getMaximumCacheHeight()) return null;
+                return ExactTextCacheIndex.Key.of(item);
+            }
+
+            private boolean shareIndexedCache(BaseDanmaku item, ExactTextCacheIndex.Key key) {
+                if (key == null || mInvalidateExactIndex) return false;
+                DrawingCache existing = mExactIndex.get(key);
+                if (existing == null) return false;
+                if (existing.get() == null) {
+                    mExactIndex.remove(existing);
+                    return false;
+                }
+                existing.increaseReference();
+                if (!mCacheManager.push(item, 0)) {
+                    existing.decreaseReference();
+                    return false;
+                }
+                item.cache = existing;
+                mIndexedShares++;
+                return true;
+            }
+
             private byte buildCache(BaseDanmaku item) {
-                
-                // measure
                 if (!item.isMeasured()) {
                     item.measure(mDisp);
                 }
+                ExactTextCacheIndex.Key key = exactKey(item);
+                if (shareIndexedCache(item, key)) return RESULT_SUCCESS;
 
                 DrawingCache cache = null;
                 try {
                     // try to find reuseable cache
-                    BaseDanmaku danmaku = findReuseableCache(item, true);
+                    BaseDanmaku danmaku = key == null ? findReuseableCache(item, true, false) : null;
                     if (danmaku != null) {
                         cache = (DrawingCache) danmaku.cache;
                     }
@@ -735,17 +890,24 @@ public class CacheManagingDrawTask extends DrawTask {
                         return RESULT_SUCCESS;
                     }
                     
-                    // try to find reuseable cache from timeout && no-refrerence caches
-                    danmaku = findReuseableCache(item, false);
+                    // Indexed entries use exact bitmap extents. A larger reused
+                    // bitmap can rasterize pixels that the exact bounds would clip.
+                    danmaku = findReuseableCache(item, false, key != null);
                     if (danmaku != null) {
                         cache = (DrawingCache) danmaku.cache;
                     }
                     if (cache != null) {
                         danmaku.cache = null;
+                        if (mExactIndex != null) mExactIndex.remove(cache);
 //Log.e("cache", danmaku.text+"DrawingCache hit!!:" + item.paintWidth + "," + danmaku.paintWidth);
                         cache = DanmakuUtils.buildDanmakuDrawingCache(item, mDisp, cache);  //redraw
+                        mRasterized++;
                         item.cache = cache;
-                        mCacheManager.push(item, 0);
+                        if (!mCacheManager.push(item, 0)) {
+                            releaseDanmakuCache(item, cache);
+                            return RESULT_FAILED;
+                        }
+                        if (key != null && !mInvalidateExactIndex) mExactIndex.put(key, cache);
                         return RESULT_SUCCESS;
                     }
 
@@ -759,12 +921,13 @@ public class CacheManagingDrawTask extends DrawTask {
 
                     cache = mCachePool.acquire();
                     cache = DanmakuUtils.buildDanmakuDrawingCache(item, mDisp, cache);
+                    mRasterized++;
                     item.cache = cache;
                     boolean pushed = mCacheManager.push(item, sizeOf(item));
                     if (!pushed) {
                         releaseDanmakuCache(item, cache);
 //Log.e("cache", "break at push failed:" + mMaxSize);
-                    }
+                    } else if (key != null && !mInvalidateExactIndex) mExactIndex.put(key, cache);
                     return pushed ? RESULT_SUCCESS : RESULT_FAILED;
 
                 } catch (OutOfMemoryError e) {
@@ -849,6 +1012,7 @@ public class CacheManagingDrawTask extends DrawTask {
             if (mHandler == null) {
                 return;
             }
+            mInvalidateExactIndex = true;
             mHandler.removeMessages(CacheHandler.BUILD_CACHES);
             mHandler.requestCancelCaching();
             mHandler.removeMessages(CacheHandler.CLEAR_ALL_CACHES);

@@ -24,6 +24,7 @@ import master.flame.danmaku.danmaku.model.DanmakuTimer;
 import master.flame.danmaku.danmaku.model.GlobalFlagValues;
 import master.flame.danmaku.danmaku.model.IDanmakuIterator;
 import master.flame.danmaku.danmaku.model.IDanmakus;
+import master.flame.danmaku.danmaku.model.android.AndroidDisplayer;
 import master.flame.danmaku.danmaku.model.android.DanmakuGlobalConfig;
 import master.flame.danmaku.danmaku.model.android.DanmakuGlobalConfig.ConfigChangedCallback;
 import master.flame.danmaku.danmaku.model.android.DanmakuGlobalConfig.DanmakuConfigTag;
@@ -244,8 +245,8 @@ public class DrawTask implements IDrawTask {
             clearRetainerFlag = false;
         }
         if (danmakuList != null) {
-            Canvas canvas = (Canvas) disp.getExtraData();
-            DrawHelper.clearCanvas(canvas);
+            if (disp instanceof AndroidDisplayer) ((AndroidDisplayer) disp).clearFrame();
+            else DrawHelper.clearCanvas((Canvas) disp.getExtraData());
             if (mIsHidden) {
                 return mRenderingState;
             }

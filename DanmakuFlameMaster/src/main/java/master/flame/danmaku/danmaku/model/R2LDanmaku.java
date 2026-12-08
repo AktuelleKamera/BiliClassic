@@ -68,6 +68,23 @@ public class R2LDanmaku extends BaseDanmaku {
         return displayer.getWidth() - elapsedTime * mStepX;
     }
 
+    /** Compare the same projected edges as getRectAtTime without writing both rectangles. */
+    public static boolean willCrossEdge(R2LDanmaku first, R2LDanmaku second,
+                                        IDisplayer displayer, long now, boolean rightToLeft) {
+        if (!first.isMeasured() || !second.isMeasured()) return false;
+        long end = first.time + first.getDuration();
+        if (rightToLeft) {
+            return second.getAccurateLeft(displayer, now)
+                    < first.getAccurateLeft(displayer, now) + first.paintWidth
+                    || second.getAccurateLeft(displayer, end)
+                    < first.getAccurateLeft(displayer, end) + first.paintWidth;
+        }
+        return second.getAccurateLeft(displayer, now) + second.paintWidth
+                > first.getAccurateLeft(displayer, now)
+                || second.getAccurateLeft(displayer, end) + second.paintWidth
+                > first.getAccurateLeft(displayer, end);
+    }
+
     @Override
     public float[] getRectAtTime(IDisplayer displayer, long time) {
         if (!isMeasured())

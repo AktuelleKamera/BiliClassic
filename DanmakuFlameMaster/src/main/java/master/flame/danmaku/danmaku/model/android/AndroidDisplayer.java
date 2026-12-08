@@ -18,6 +18,7 @@ package master.flame.danmaku.danmaku.model.android;
 
 import android.annotation.SuppressLint;
 import android.graphics.Camera;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Matrix;
 import android.graphics.Paint;
@@ -36,6 +37,26 @@ import master.flame.danmaku.danmaku.parser.DanmakuFactory;
 import master.flame.danmaku.danmaku.renderer.IRenderer;
 
 public class AndroidDisplayer extends AbsDisplayer<Canvas> {
+
+    /** Target for cached text bitmaps; used for a single render pass. */
+    public interface BitmapTarget {
+        void clear();
+        void draw(Bitmap bitmap, float left, float top, float alpha, Matrix transform, boolean cached);
+        Canvas rasterCanvas(int width, int height);
+        Bitmap rasterBitmap();
+    }
+
+    private BitmapTarget bitmapTarget;
+
+    public void setBitmapTarget(BitmapTarget target, int width, int height) {
+        bitmapTarget = target;
+        setSize(width, height);
+    }
+
+    public void clearFrame() {
+        if (bitmapTarget != null) bitmapTarget.clear();
+        else master.flame.danmaku.controller.DrawHelper.clearCanvas(canvas);
+    }
 
     private Camera camera = new Camera();
 
@@ -135,7 +156,6 @@ public class AndroidDisplayer extends AbsDisplayer<Canvas> {
      * 开启抗锯齿，可动态改变
      */
     public static boolean CONFIG_ANTI_ALIAS = true;
-    private static boolean ANTI_ALIAS = CONFIG_ANTI_ALIAS;
 
     private static BaseCacheStuffer sStuffer = new SimpleTextCacheStuffer();
 
@@ -277,6 +297,7 @@ public class AndroidDisplayer extends AbsDisplayer<Canvas> {
     public int draw(BaseDanmaku danmaku) {
         float top = danmaku.getTop();
         float left = danmaku.getLeft();
+        if (bitmapTarget != null) return drawToBitmapTarget(danmaku, left, top);
         if (canvas != null) {
 
             Paint alphaPaint = null;
@@ -330,6 +351,57 @@ public class AndroidDisplayer extends AbsDisplayer<Canvas> {
         return IRenderer.NOTHING_RENDERING;
     }
 
+    public static boolean usesSimpleTextRasterizer() {
+        return sStuffer != null && sStuffer.getClass() == SimpleTextCacheStuffer.class;
+    }
+
+    private int drawToBitmapTarget(BaseDanmaku item, float left, float top) {
+        boolean special = item.getType() == BaseDanmaku.TYPE_SPECIAL;
+        int alpha = special ? item.getAlpha() : AlphaValue.MAX;
+        if (alpha == 0) return IRenderer.NOTHING_RENDERING;
+        Matrix transform = null;
+        if (special && (item.rotationY != 0 || item.rotationZ != 0)) {
+            setTransform(item, left, top);
+            transform = matrix;
+        }
+        master.flame.danmaku.danmaku.model.IDrawingCache<?> itemCache = item.cache;
+        DrawingCache cache = itemCache instanceof DrawingCache ? (DrawingCache) itemCache : null;
+        if (cache != null) {
+            synchronized (cache) {
+                DrawingCacheHolder holder = item.cache == cache ? cache.get() : null;
+                if (holder != null) {
+                    synchronized (holder) {
+                        if (holder.bitmap != null && !holder.bitmap.isRecycled()) {
+                            if (holder.bitmapArray == null) {
+                                bitmapTarget.draw(holder.bitmap, left, top, alpha / 255f, transform, true);
+                            } else {
+                                for (int row = 0; row < holder.bitmapArray.length; row++) {
+                                    Bitmap[] tiles = holder.bitmapArray[row];
+                                    for (int col = 0; col < tiles.length; col++) {
+                                        Bitmap tile = tiles[col];
+                                        if (tile != null && !tile.isRecycled()) {
+                                            bitmapTarget.draw(tile, left + col * tile.getWidth(),
+                                                    top + row * tile.getHeight(), alpha / 255f,
+                                                    transform, true);
+                                        }
+                                    }
+                                }
+                            }
+                            return IRenderer.CACHE_RENDERING;
+                        }
+                    }
+                }
+            }
+        }
+        int width = (int) Math.ceil(item.paintWidth);
+        int height = (int) Math.ceil(item.paintHeight);
+        if (width <= 0 || height <= 0) return IRenderer.NOTHING_RENDERING;
+        Canvas scratch = bitmapTarget.rasterCanvas(width, height);
+        drawDanmaku(item, scratch, 0, 0, true);
+        bitmapTarget.draw(bitmapTarget.rasterBitmap(), left, top, alpha / 255f, transform, false);
+        return IRenderer.TEXT_RENDERING;
+    }
+
     private void resetPaintAlpha(Paint paint) {
         if (paint.getAlpha() != AlphaValue.MAX) {
             paint.setAlpha(AlphaValue.MAX);
@@ -341,6 +413,13 @@ public class AndroidDisplayer extends AbsDisplayer<Canvas> {
     }
 
     private int saveCanvas(BaseDanmaku danmaku, Canvas canvas, float left, float top) {
+        setTransform(danmaku, left, top);
+        int count = canvas.save();
+        canvas.concat(matrix);
+        return count;
+    }
+
+    private void setTransform(BaseDanmaku danmaku, float left, float top) {
         camera.save();
         camera.rotateY(-danmaku.rotationY);
         camera.rotateZ(-danmaku.rotationZ);
@@ -348,9 +427,6 @@ public class AndroidDisplayer extends AbsDisplayer<Canvas> {
         matrix.preTranslate(-left, -top);
         matrix.postTranslate(left, top);
         camera.restore();
-        int count = canvas.save();
-        canvas.concat(matrix);
-        return count;
     }
 
     public static void drawDanmaku(BaseDanmaku danmaku, Canvas canvas, float left, float top,
@@ -367,7 +443,6 @@ public class AndroidDisplayer extends AbsDisplayer<Canvas> {
         HAS_STROKE = CONFIG_HAS_STROKE;
         HAS_SHADOW = CONFIG_HAS_SHADOW;
         HAS_PROJECTION = CONFIG_HAS_PROJECTION;
-        ANTI_ALIAS = !quick && CONFIG_ANTI_ALIAS;
         TextPaint paint = getPaint(danmaku, quick);
         sStuffer.drawBackground(danmaku, canvas, _left, _top);
         if (danmaku.lines != null) {
@@ -480,7 +555,8 @@ public class AndroidDisplayer extends AbsDisplayer<Canvas> {
         } else {
             paint.setShadowLayer(SHADOW_RADIUS, 0, 0, danmaku.textShadowColor);
         }
-        paint.setAntiAlias(ANTI_ALIAS);
+        // A cache miss uses the duplicate paint, but must keep the same glyph edge quality.
+        paint.setAntiAlias(CONFIG_ANTI_ALIAS);
         return paint;
     }
 

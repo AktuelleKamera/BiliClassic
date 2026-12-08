@@ -20,9 +20,11 @@ import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Bitmap;
 import android.os.Build;
 import android.os.HandlerThread;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.AttributeSet;
 import android.view.MotionEvent;
 import android.view.View;
@@ -33,14 +35,16 @@ import java.util.Locale;
 import master.flame.danmaku.controller.DrawHandler;
 import master.flame.danmaku.controller.DrawHandler.Callback;
 import master.flame.danmaku.controller.DrawHelper;
-import master.flame.danmaku.controller.IDanmakuView;
+import master.flame.danmaku.controller.IDanmakuViewContext;
 import master.flame.danmaku.controller.IDanmakuViewController;
 import master.flame.danmaku.danmaku.model.BaseDanmaku;
 import master.flame.danmaku.danmaku.model.IDanmakus;
+import master.flame.danmaku.danmaku.model.android.DanmakuContext;
 import master.flame.danmaku.danmaku.parser.BaseDanmakuParser;
 import master.flame.danmaku.danmaku.renderer.IRenderer.RenderingState;
+import master.flame.danmaku.util.DiagLogger;
 
-public class DanmakuView extends View implements IDanmakuView, IDanmakuViewController {
+public class DanmakuView extends View implements IDanmakuViewContext, IDanmakuViewController {
 
     public static final String TAG = "DanmakuView";
 
@@ -63,9 +67,11 @@ public class DanmakuView extends View implements IDanmakuView, IDanmakuViewContr
 
     private Callback mCallback;
 
+    private DanmakuContext mDanmakuContext = DanmakuContext.legacy();
+
     private HandlerThread mHandlerThread;
 
-    private DrawHandler handler;
+    private volatile DrawHandler handler;
     
     private boolean isSurfaceCreated;
 
@@ -84,6 +90,12 @@ public class DanmakuView extends View implements IDanmakuView, IDanmakuViewContr
     private Object mDrawMonitor = new Object();
 
     private boolean mDrawFinished = false;
+    private long mCompletedDraws;
+    private final Object mOffscreenLock = new Object();
+    private Bitmap mOffscreenFront, mOffscreenBack;
+    private Canvas mOffscreenFrontCanvas, mOffscreenBackCanvas;
+    private volatile long mOffscreenFrameSequence;
+    private volatile long mOffscreenSourceTimeMs;
 
     private boolean mRequestRender = false;
 
@@ -229,15 +241,31 @@ public class DanmakuView extends View implements IDanmakuView, IDanmakuViewContr
     private void prepare() {
         if (handler == null)
             handler = new DrawHandler(getLooper(mDrawingThreadType), this, mDanmakuVisible);
+        handler.setDanmakuContext(mDanmakuContext);
         handler.setClock(mClock);
     }
 
     @Override
     public void prepare(BaseDanmakuParser parser) {
-    	prepare();
+        prepare(parser, DanmakuContext.legacy());
+    }
+
+    @Override
+    public void prepare(BaseDanmakuParser parser, DanmakuContext context) {
+        DanmakuContext nextContext = context != null ? context : DanmakuContext.legacy();
+        if (handler != null && mDanmakuContext != nextContext) {
+            stopDraw();
+        }
+        mDanmakuContext = nextContext;
+        prepare();
         handler.setParser(parser);
         handler.setCallback(mCallback);
         handler.prepare();
+    }
+
+    @Override
+    public DanmakuContext getDanmakuContext() {
+        return mDanmakuContext;
     }
 
     @Override
@@ -270,9 +298,70 @@ public class DanmakuView extends View implements IDanmakuView, IDanmakuViewContr
             return 0;
         if (!isShown())
             return -1;
+        if (usesOffscreenCanvasDrawing()) return drawOffscreenFrame();
         long stime = System.currentTimeMillis();
         lockCanvas();
         return System.currentTimeMillis() - stime;
+    }
+
+    private long drawOffscreenFrame() {
+        DrawHandler owner = handler;
+        int width = getWidth(), height = getHeight();
+        if (owner == null || width <= 0 || height <= 0) return 0;
+        long startMs = SystemClock.uptimeMillis();
+        if (mOffscreenBack == null || mOffscreenBack.getWidth() != width || mOffscreenBack.getHeight() != height) {
+            synchronized (mOffscreenLock) {
+                if (mOffscreenBack == null || mOffscreenBack.getWidth() != width || mOffscreenBack.getHeight() != height) {
+                    recycleOffscreenBitmaps();
+                    mOffscreenFront = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+                    mOffscreenBack = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+                    mOffscreenFrontCanvas = new Canvas(mOffscreenFront);
+                    mOffscreenBackCanvas = new Canvas(mOffscreenBack);
+                }
+            }
+        }
+        Bitmap target = mOffscreenBack;
+        Canvas targetCanvas = mOffscreenBackCanvas;
+        target.eraseColor(Color.TRANSPARENT);
+        long sourceTimeMs = owner.getFrameSourceTime();
+        long drawStartNs = shouldMeasureDanmakuFrames() ? System.nanoTime() : 0L;
+        long threadStartMs = shouldMeasureDanmakuFrames() ? SystemClock.currentThreadTimeMillis() : 0L;
+        RenderingState state = owner.draw(targetCanvas);
+        long frameNs = shouldMeasureDanmakuFrames() ? System.nanoTime() : 0L;
+        if (shouldMeasureDanmakuFrames()) onDanmakuFrameRendered(state, frameNs,
+                SystemClock.currentThreadTimeMillis() - threadStartMs, drawStartNs,
+                owner.getFrameTime(), sourceTimeMs);
+        synchronized (mOffscreenLock) {
+            mOffscreenBack = mOffscreenFront;
+            mOffscreenBackCanvas = mOffscreenFrontCanvas;
+            mOffscreenFront = target;
+            mOffscreenFrontCanvas = targetCanvas;
+            mOffscreenSourceTimeMs = sourceTimeMs;
+            mOffscreenFrameSequence++;
+        }
+        mRequestRender = true;
+        if (getSdkInt() >= 16) master.flame.danmaku.util.DanmakuCompat.V16.postInvalidateOnAnimation(this);
+        else postInvalidate();
+        return SystemClock.uptimeMillis() - startMs;
+    }
+
+    private void recycleOffscreenBitmaps() {
+        if (mOffscreenFront != null) mOffscreenFront.recycle();
+        if (mOffscreenBack != null) mOffscreenBack.recycle();
+        mOffscreenFront = mOffscreenBack = null;
+        mOffscreenFrontCanvas = mOffscreenBackCanvas = null;
+    }
+
+    private void drawOffscreenFrameToView(Canvas canvas) {
+        if (mClearFlag) {
+            DrawHelper.clearCanvas(canvas);
+            mClearFlag = false;
+            return;
+        }
+        synchronized (mOffscreenLock) {
+            if (mOffscreenFront != null && !mOffscreenFront.isRecycled())
+                canvas.drawBitmap(mOffscreenFront, 0, 0, null);
+        }
     }
     
     @SuppressLint("NewApi")
@@ -300,37 +389,25 @@ public class DanmakuView extends View implements IDanmakuView, IDanmakuViewContr
         if(mDanmakuVisible == false) {
             return;
         }
-        long tStart = System.currentTimeMillis();
-        postInvalidateCompat();
-        // 诊断：探测主线程空闲度——post 一个任务到主线程，看它多久被调度执行
-        // 若延迟巨大，说明主线程被其他工作占满（Choreographer 排不上，onDraw 被推迟）
-        final long[] probeLatency = new long[]{-1};
-        try {
-            post(new Runnable() {
-                public void run() {
-                    probeLatency[0] = System.currentTimeMillis();
-                }
-            });
-        } catch (Throwable t) {
+        if (getSdkInt() >= 19 && usesDrawAcknowledgement()) {
+            awaitNextDraw();
+            return;
         }
+        boolean diagnose = DiagLogger.hasSink();
+        long tStart = diagnose ? SystemClock.uptimeMillis() : 0L;
+        postInvalidateCompat();
+        // The draw callback already acknowledges the request. Only diagnose actual stalls.
         int waitRounds = 0;
         synchronized (mDrawMonitor) {
             while ((!mDrawFinished) && (handler != null)) {
                 try {
                     mDrawMonitor.wait(200);
-                    waitRounds++;
-                    if (waitRounds == 1 || waitRounds % 2 == 0) {
-                        // 等待超过 200ms 仍未完成：主线程 onDraw 被延迟，记录
-                        long probeLag = probeLatency[0] > 0 ? probeLatency[0] - tStart : -1;
-                        master.flame.danmaku.util.DiagLogger.diag("Danmaku",
-                                "lockWait round=" + waitRounds
-                                        + " elapsed=" + (System.currentTimeMillis() - tStart)
-                                        + "ms mRequestRender=" + mRequestRender
-                                        + " visible=" + mDanmakuVisible
-                                        + " mainThreadProbe=" + probeLag + "ms");
-                        // 主线程 probe 严重延迟时，dump 主线程调用栈定位阻塞点
-                        if (waitRounds >= 2 && probeLag > 300) {
-                            dumpMainThreadStack();
+                    if (diagnose && !mDrawFinished && handler != null) {
+                        long elapsed = SystemClock.uptimeMillis() - tStart;
+                        if (elapsed >= 200 && (++waitRounds == 1 || waitRounds % 2 == 0)) {
+                            DiagLogger.diag("Danmaku", "lockWait elapsed=" + elapsed
+                                    + "ms mRequestRender=" + mRequestRender + " visible=" + mDanmakuVisible);
+                            if (waitRounds == 2) dumpMainThreadStack();
                         }
                     }
                 } catch (InterruptedException e) {
@@ -342,6 +419,30 @@ public class DanmakuView extends View implements IDanmakuView, IDanmakuViewContr
                 }
             }
             mDrawFinished = false;
+        }
+    }
+
+    private void awaitNextDraw() {
+        DrawHandler owner = handler;
+        if (owner == null) return;
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            postInvalidateCompat();
+            return;
+        }
+        synchronized (mDrawMonitor) {
+            long previous = mCompletedDraws;
+            postInvalidateCompat();
+            while (previous == mCompletedDraws && handler == owner && isShown()) {
+                try {
+                    mDrawMonitor.wait(32L);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+                if (previous == mCompletedDraws && handler == owner && isShown()) {
+                    postInvalidateCompat();
+                }
+            }
         }
     }
 
@@ -380,23 +481,41 @@ public class DanmakuView extends View implements IDanmakuView, IDanmakuViewContr
     private void unlockCanvasAndPost() {
         synchronized (mDrawMonitor) {
             mDrawFinished = true;
+            mCompletedDraws++;
             mDrawMonitor.notifyAll();
         }
     }
     
     @Override
     protected void onDraw(Canvas canvas) {
-        long tStart = System.currentTimeMillis();
+        boolean diagnose = DiagLogger.hasSink();
+        long tStart = diagnose ? SystemClock.uptimeMillis() : 0L;
         if ((!mDanmakuVisible) && (!mRequestRender)) {
             super.onDraw(canvas);
+            return;
+        }
+        if (usesOffscreenCanvasDrawing()) {
+            drawOffscreenFrameToView(canvas);
+            mRequestRender = false;
+            onOffscreenFramePresented(mOffscreenFrameSequence, System.nanoTime(), mOffscreenSourceTimeMs);
+            unlockCanvasAndPost();
             return;
         }
         if (mClearFlag) {
             DrawHelper.clearCanvas(canvas);
             mClearFlag = false;
         } else {
-            if (handler != null) {
-                RenderingState rs = handler.draw(canvas);
+            DrawHandler owner = handler;
+            if (owner != null) {
+                boolean measure = shouldMeasureDanmakuFrames();
+                long sourceTimeMs = measure ? owner.getFrameSourceTime() : 0L;
+                long frameTimeMs = measure ? owner.getFrameTime() : 0L;
+                long drawStartNs = measure ? System.nanoTime() : 0L;
+                RenderingState rs = owner.draw(canvas);
+                if (measure) {
+                    onDanmakuFrameRendered(rs, System.nanoTime(),
+                            SystemClock.currentThreadTimeMillis(), drawStartNs, frameTimeMs, sourceTimeMs);
+                }
                 if (mShowFps) {
                     if (mDrawTimes == null)
                         mDrawTimes = new LinkedList<Long>();
@@ -409,13 +528,52 @@ public class DanmakuView extends View implements IDanmakuView, IDanmakuViewContr
         }
         mRequestRender = false;
         unlockCanvasAndPost();
-        // onDraw 自身耗时诊断：区分"调度延迟"与"绘制耗时"
-        long tDraw = System.currentTimeMillis() - tStart;
-        if (tDraw > 100) {
-            master.flame.danmaku.util.DiagLogger.diag("Danmaku",
-                    "onDrawCost=" + tDraw + "ms visible=" + mDanmakuVisible
-                            + " requestRender=" + mRequestRender);
+        if (diagnose) {
+            long tDraw = SystemClock.uptimeMillis() - tStart;
+            if (tDraw > 100) DiagLogger.diag("Danmaku", "onDrawCost=" + tDraw + "ms visible=" + mDanmakuVisible);
         }
+    }
+
+    /** Optional per-frame hook for renderer diagnostics; the default path does no accounting. */
+    protected void onDanmakuFrameRendered(RenderingState state, long frameNs, long threadTimeMs,
+                                          long drawStartNs, long frameTimeMs, long sourceTimeMs) {
+    }
+
+    public boolean usesVideoClockFramePacing() {
+        // Keep the established pacing: the experimental policy regressed the dense View path.
+        return false;
+    }
+
+    public boolean usesCacheCatchUp() {
+        return false;
+    }
+
+    public boolean usesExactCacheIndex() {
+        return false;
+    }
+
+    public boolean usesDrawAcknowledgement() {
+        return false;
+    }
+
+    public boolean usesBackgroundCacheThread() {
+        return isHardwareAccelerated();
+    }
+
+    public boolean usesBatchedViewCache() {
+        return false;
+    }
+
+    public boolean usesOffscreenCanvasDrawing() { return false; }
+
+    protected void onOffscreenFramePresented(long sequence, long frameNs, long sourceTimeMs) { }
+
+    public boolean usesDisplayPriorityUpdateThread() {
+        return false;
+    }
+
+    protected boolean shouldMeasureDanmakuFrames() {
+        return false;
     }
     
     @Override

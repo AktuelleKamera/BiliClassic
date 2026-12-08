@@ -9,6 +9,12 @@ import master.flame.danmaku.danmaku.model.IDanmakus;
 import master.flame.danmaku.danmaku.parser.BaseDanmakuParser;
 
 public interface IDanmakuView {
+
+    /** Optional presentation of a paused opening frame before the video clock starts. */
+    interface OpeningFrame {
+        void prepareOpeningFrame(long position, Runnable onPresented);
+        void cancelOpeningFrame();
+    }
     
     public final static int THREAD_TYPE_NORMAL_PRIORITY = 0x0;
     public final static int THREAD_TYPE_MAIN_THREAD = 0x1;

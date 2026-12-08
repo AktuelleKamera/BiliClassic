@@ -89,6 +89,18 @@ public class SpecialDanmaku extends BaseDanmaku {
 
     public LinePath[] linePaths;
 
+    private float viewportReferenceWidth, viewportReferenceHeight;
+
+    /** Keep authored positions in reference pixels and map them at layout time. */
+    public void setViewportReference(float width, float height) {
+        viewportReferenceWidth = width;
+        viewportReferenceHeight = height;
+    }
+
+    public boolean hasViewportReference() {
+        return viewportReferenceWidth > 0 && viewportReferenceHeight > 0;
+    }
+
 
     @Override
     public void layout(IDisplayer displayer, float x, float y) {
@@ -132,20 +144,10 @@ public class SpecialDanmaku extends BaseDanmaku {
                     }
                 }
                 if (currentLinePath != null) {
-                    float deltaX = currentLinePath.delatX;
-                    float deltaY = currentLinePath.deltaY;
-                    tranalationProgress = (deltaTime - currentLinePath.beginTime)
+                    tranalationProgress = (dtime - currentLinePath.beginTime)
                             / (float) currentLinePath.duration;
-                    float beginX = currentLinePath.pBegin.x;
-                    float beginY = currentLinePath.pBegin.y;
-                    if (deltaX != 0) {
-                        float vectorX = deltaX * tranalationProgress;
-                        currX = beginX + vectorX;
-                    }
-                    if (deltaY != 0) {
-                        float vectorY = deltaY * tranalationProgress;
-                        currY = beginY + vectorY;
-                    }
+                    currX = currentLinePath.pBegin.x + currentLinePath.delatX * tranalationProgress;
+                    currY = currentLinePath.pBegin.y + currentLinePath.deltaY * tranalationProgress;
                 }
             } else {
                 if (deltaX != 0) {
@@ -162,6 +164,10 @@ public class SpecialDanmaku extends BaseDanmaku {
             currY = endY;
         }
 
+        if (hasViewportReference()) {
+            currX *= displayer.getWidth() / viewportReferenceWidth;
+            currY *= displayer.getHeight() / viewportReferenceHeight;
+        }
         currStateValues[0] = currX;
         currStateValues[1] = currY;
         currStateValues[2] = currX + paintWidth;

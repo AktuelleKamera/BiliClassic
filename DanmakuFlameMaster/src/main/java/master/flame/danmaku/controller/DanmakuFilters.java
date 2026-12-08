@@ -621,6 +621,13 @@ public class DanmakuFilters {
 
     public final Exception filterException = new Exception("not suuport this filter tag");
 
+    boolean hasOrderSensitivePrimaryFilter() {
+        for (IDanmakuFilter<?> filter : mFilterArray) {
+            if (filter instanceof QuantityDanmakuFilter || filter instanceof DuplicateMergingFilter) return true;
+        }
+        return false;
+    }
+
     public void filter(BaseDanmaku danmaku, int index, int totalsizeInScreen,
                        DanmakuTimer timer, boolean fromCachingTask) {
         for (IDanmakuFilter<?> f : mFilterArray) {
@@ -647,7 +654,7 @@ public class DanmakuFilters {
             .synchronizedSortedMap(new TreeMap<String, IDanmakuFilter<?>>());
     private final static Map<String, IDanmakuFilter<?>> filtersSecondary = Collections
             .synchronizedSortedMap(new TreeMap<String, IDanmakuFilter<?>>());
-    IDanmakuFilter<?>[] mFilterArray = new IDanmakuFilter[0];
+    volatile IDanmakuFilter<?>[] mFilterArray = new IDanmakuFilter[0];
     IDanmakuFilter<?>[] mFilterArraySecondary = new IDanmakuFilter[0];
 
     public IDanmakuFilter<?> get(String tag) {

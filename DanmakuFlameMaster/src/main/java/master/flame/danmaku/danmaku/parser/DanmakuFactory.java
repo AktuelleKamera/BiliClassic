@@ -195,6 +195,7 @@ public class DanmakuFactory {
         IDanmakuIterator it = list.iterator();
         while (it.hasNext()) {
             SpecialDanmaku speicalDanmaku = (SpecialDanmaku) it.next();
+            if (speicalDanmaku.hasViewportReference()) continue;
             fillTranslationData(speicalDanmaku, speicalDanmaku.beginX, speicalDanmaku.beginY,
                     speicalDanmaku.endX, speicalDanmaku.endY, speicalDanmaku.translationDuration,
                     speicalDanmaku.translationStartDelay, scaleX, scaleY);

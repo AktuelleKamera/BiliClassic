@@ -33,7 +33,7 @@ import java.util.Locale;
 import master.flame.danmaku.danmaku.model.AlphaValue;
 import master.flame.danmaku.danmaku.model.BaseDanmaku;
 import master.flame.danmaku.danmaku.model.Duration;
-import master.flame.danmaku.danmaku.model.IDisplayer;
+import master.flame.danmaku.danmaku.model.SpecialDanmaku;
 import master.flame.danmaku.danmaku.model.android.Danmakus;
 import master.flame.danmaku.danmaku.parser.BaseDanmakuParser;
 import master.flame.danmaku.danmaku.parser.DanmakuFactory;
@@ -43,9 +43,6 @@ public class BiliDanmukuParser extends BaseDanmakuParser {
     static {
         System.setProperty("org.xml.sax.driver", "org.xmlpull.v1.sax2.Driver");
     }
-
-    private float mDispScaleX;
-    private float mDispScaleY;
 
     @Override
     public Danmakus parse() {
@@ -80,6 +77,8 @@ public class BiliDanmukuParser extends BaseDanmakuParser {
         public boolean completed = false;
 
         public int index = 0;
+
+        private final StringBuilder body = new StringBuilder();
 
         public Danmakus getResult() {
             return result;
@@ -118,6 +117,7 @@ public class BiliDanmukuParser extends BaseDanmakuParser {
             }
             int comma4 = pValue.indexOf(',', comma3 + 1);
             item = null;
+            body.setLength(0);
             try {
                 long time = (long) (Float.parseFloat(pValue.substring(0, comma1)) * 1000);
                 int type = Integer.parseInt(pValue.substring(comma1 + 1, comma2));
@@ -139,111 +139,79 @@ public class BiliDanmukuParser extends BaseDanmakuParser {
 
         @Override
         public void endElement(String uri, String localName, String qName) throws SAXException {
-            if (item != null) {
-                if (item.duration != null) {
-                    String tagName = localName.length() != 0 ? localName : qName;
-                    if (tagName.equalsIgnoreCase("d")) {
-                        item.setTimer(mTimer);
-                        result.addItem(item);
-                    }
+            if (item == null || !isDanmakuTag(localName, qName)) return;
+            String text = body.toString();
+            if (item instanceof SpecialDanmaku) {
+                if (!parseSpecial((SpecialDanmaku) item, text.trim())) {
+                    item = null;
+                    return;
                 }
-                item = null;
+            } else {
+                DanmakuFactory.fillText(item, decodeXmlString(text));
             }
+            item.index = index++;
+            if (item.duration != null) {
+                item.setTimer(mTimer);
+                result.addItem(item);
+            }
+            item = null;
         }
 
         @Override
         public void characters(char[] ch, int start, int length) {
-            if (item != null) {
-                DanmakuFactory.fillText(item, decodeXmlString(new String(ch, start, length)));
-                item.index = index++;
+            // SAX may split one JSON value across text, entity and CDATA callbacks.
+            if (item != null) body.append(ch, start, length);
+        }
 
-                if (item.getType() != BaseDanmaku.TYPE_SPECIAL) {
-                    return;
-                }
-                String text = item.text == null ? "" : item.text.toString().trim();
-                if (text.startsWith("[")
-                        && text.endsWith("]")) {
-                    String[] textArr = null;
-                    try {
-                        JSONArray jsonArray = new JSONArray(text);
-                        textArr = new String[jsonArray.length()];
-                        for (int i = 0; i < textArr.length; i++) {
-                            textArr[i] = jsonArray.getString(i);
-                        }
-                    } catch (JSONException e) {
-                        e.printStackTrace();
-                    }
-
-                    if (textArr == null || textArr.length < 5) {
-                        item = null;
-                        return;
-                    }
-                    item.text = textArr[4];
-                    float beginX = safeParseFloat(textArr[0]);
-                    float beginY = safeParseFloat(textArr[1]);
-                    float endX = beginX;
-                    float endY = beginY;
-                    String[] alphaArr = textArr[2].split("-");
-                    int beginAlpha = (int) (AlphaValue.MAX * safeParseFloat(alphaArr[0]));
-                    int endAlpha = beginAlpha;
-                    if (alphaArr.length > 1) {
-                        endAlpha = (int) (AlphaValue.MAX * safeParseFloat(alphaArr[1]));
-                    }
-                    long alphaDuraion = (long) (safeParseFloat(textArr[3]) * 1000);
-                    long translationDuration = alphaDuraion;
-                    long translationStartDelay = 0;
-                    float rotateY = 0, rotateZ = 0;
-                    if (textArr.length >= 7) {
-                        rotateZ = safeParseFloat(textArr[5]);
-                        rotateY = safeParseFloat(textArr[6]);
-                    }
-                    if (textArr.length >= 11) {
-                        endX = safeParseFloat(textArr[7]);
-                        endY = safeParseFloat(textArr[8]);
-                        if (!"".equals(textArr[9])) {
-                            translationDuration = Integer.parseInt(textArr[9]);
-                        }
-                        if (!"".equals(textArr[10])) {
-                            translationStartDelay = (long) (safeParseFloat(textArr[10]));
-                        }
-                    }
-                    item.duration = new Duration(alphaDuraion);
-                    item.rotationZ = rotateZ;
-                    item.rotationY = rotateY;
-                    DanmakuFactory.fillTranslationData(item, beginX,
-                            beginY, endX, endY, translationDuration, translationStartDelay, mDispScaleX, mDispScaleY);
-                    DanmakuFactory.fillAlphaData(item, beginAlpha, endAlpha, alphaDuraion);
-
-                    if (textArr.length >= 12) {
-                        if (textArr[11] != null && TRUE_STRING.equals(textArr[11])) {
-                            item.textShadowColor = Color.TRANSPARENT;
-                        }
-                    }
-                    if (textArr.length >= 13) {
-                        //TODO 字体 textArr[12]
-                    }
-                    if (textArr.length >= 14) {
-                        //TODO 是否有加速
-                    }
-                    if (textArr.length >= 15) {
-                        if (!"".equals(textArr[14])) {
-                            String motionPathString = textArr[14].substring(1);
-                            String[] pointStrArray = motionPathString.split("L");
-                            if (pointStrArray != null && pointStrArray.length > 0) {
-                                float[][] points = new float[pointStrArray.length][2];
-                                for (int i = 0; i < pointStrArray.length; i++) {
-                                    String[] pointArray = pointStrArray[i].split(",");
-                                    points[i][0] = Float.parseFloat(pointArray[0]);
-                                    points[i][1] = Float.parseFloat(pointArray[1]);
-                                }
-                                DanmakuFactory.fillLinePathData(item, points, mDispScaleX,
-                                        mDispScaleY);
-                            }
-                        }
-                    }
-                }
-
+        private boolean parseSpecial(SpecialDanmaku danmaku, String text) {
+            try {
+                JSONArray values = new JSONArray(text);
+                if (values.length() < 5) return false;
+                float width = DanmakuFactory.BILI_PLAYER_WIDTH;
+                float height = DanmakuFactory.BILI_PLAYER_HEIGHT;
+                float beginX = playerCoordinate(values.get(0).toString(), width);
+                float beginY = playerCoordinate(values.get(1).toString(), height);
+                float endX = values.length() >= 8 ? playerCoordinate(values.get(7).toString(), width) : beginX;
+                float endY = values.length() >= 9 ? playerCoordinate(values.get(8).toString(), height) : beginY;
+                String[] alpha = values.get(2).toString().split("-", 2);
+                int beginAlpha = (int) (AlphaValue.MAX * safeParseFloat(alpha[0]));
+                int endAlpha = alpha.length > 1 ? (int) (AlphaValue.MAX * safeParseFloat(alpha[1])) : beginAlpha;
+                long duration = (long) (safeParseFloat(values.get(3).toString()) * 1000);
+                if (duration <= 0) return false;
+                long moveDuration = (long) values.optDouble(9, duration);
+                long moveDelay = (long) values.optDouble(10, 0);
+                danmaku.duration = new Duration(duration);
+                danmaku.rotationZ = (float) values.optDouble(5, 0);
+                danmaku.rotationY = (float) values.optDouble(6, 0);
+                DanmakuFactory.fillText(danmaku, values.getString(4));
+                danmaku.setViewportReference(width, height);
+                DanmakuFactory.fillTranslationData(danmaku, beginX, beginY, endX, endY,
+                        moveDuration, moveDelay, 1f, 1f);
+                DanmakuFactory.fillAlphaData(danmaku, beginAlpha, endAlpha, duration);
+                if (TRUE_STRING.equals(values.optString(11))) danmaku.textShadowColor = Color.TRANSPARENT;
+                readMotionPath(danmaku, values.optString(14));
+                return true;
+            } catch (JSONException | NumberFormatException e) {
+                return false;
             }
+        }
+
+        private void readMotionPath(SpecialDanmaku danmaku, String path) {
+            if (!path.startsWith("M") || path.length() < 2) return;
+            String[] segments = path.substring(1).split("L", -1);
+            float[][] points = new float[segments.length][2];
+            try {
+                for (int i = 0; i < segments.length; i++) {
+                    String[] coordinates = segments[i].split(",");
+                    if (coordinates.length != 2) return;
+                    // Motion-path points are already in the reference player's pixels.
+                    points[i][0] = finiteFloat(coordinates[0]);
+                    points[i][1] = finiteFloat(coordinates[1]);
+                }
+            } catch (NumberFormatException e) {
+                return; // Keep start/end translation if the optional path is malformed.
+            }
+            danmaku.setLinePathData(points);
         }
 
         private String decodeXmlString(String title) {
@@ -264,12 +232,20 @@ public class BiliDanmukuParser extends BaseDanmakuParser {
 
     }
 
-    @Override
-    public BaseDanmakuParser setDisplayer(IDisplayer disp) {
-        super.setDisplayer(disp);
-        mDispScaleX = mDispWidth / DanmakuFactory.BILI_PLAYER_WIDTH;
-        mDispScaleY = mDispHeight / DanmakuFactory.BILI_PLAYER_HEIGHT;
-        return this;
+    private static float playerCoordinate(String text, float extent) {
+        float value = finiteFloat(text);
+        // Bilibili accepts percentages per axis, in both JSON numbers and numeric strings.
+        // Preserve integer pixel values (including "1") used by old comments.
+        if ((value > -1f && value < 1f) || (Math.abs(value) == 1f && text.indexOf('.') >= 0)) {
+            return value * extent;
+        }
+        return value;
+    }
+
+    private static float finiteFloat(String text) {
+        float value = Float.parseFloat(text);
+        if (Float.isNaN(value) || Float.isInfinite(value)) throw new NumberFormatException(text);
+        return value;
     }
 
     private static float safeParseFloat(String s) {

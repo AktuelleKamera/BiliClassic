@@ -35,26 +35,29 @@ import java.util.Locale;
 import master.flame.danmaku.controller.DrawHandler;
 import master.flame.danmaku.controller.DrawHandler.Callback;
 import master.flame.danmaku.controller.DrawHelper;
-import master.flame.danmaku.controller.IDanmakuView;
+import master.flame.danmaku.controller.IDanmakuViewContext;
 import master.flame.danmaku.controller.IDanmakuViewController;
 import master.flame.danmaku.danmaku.model.BaseDanmaku;
 import master.flame.danmaku.danmaku.model.IDanmakus;
+import master.flame.danmaku.danmaku.model.android.DanmakuContext;
 import master.flame.danmaku.danmaku.parser.BaseDanmakuParser;
 import master.flame.danmaku.danmaku.renderer.IRenderer.RenderingState;
 
-public class DanmakuSurfaceView extends SurfaceView implements IDanmakuView, IDanmakuViewController, SurfaceHolder.Callback {
+public class DanmakuSurfaceView extends SurfaceView implements IDanmakuViewContext, IDanmakuViewController, SurfaceHolder.Callback {
 
     public static final String TAG = "DanmakuSurfaceView";
 
     private Callback mCallback;
 
+    private DanmakuContext mDanmakuContext = DanmakuContext.legacy();
+
     private SurfaceHolder mSurfaceHolder;
 
     private HandlerThread mHandlerThread;
 
-    private DrawHandler handler;
+    protected volatile DrawHandler handler;
     
-    private boolean isSurfaceCreated;
+    private volatile boolean isSurfaceCreated;
 
     private boolean mEnableDanmakuDrwaingCache = true;
 
@@ -234,6 +237,7 @@ public class DanmakuSurfaceView extends SurfaceView implements IDanmakuView, IDa
                 applyOverlayWindowAfterAttach();
             }
         });
+        if (!usesCanvasSurface()) return;
         Canvas canvas = surfaceHolder.lockCanvas();
         if (canvas != null) {
             DrawHelper.clearCanvas(canvas);
@@ -267,7 +271,7 @@ public class DanmakuSurfaceView extends SurfaceView implements IDanmakuView, IDa
 
     private void stopDraw() {
         if (handler != null) {
-            handler.quit();
+            stopDrawHandler(handler);
             handler = null;
         }
         if (mHandlerThread != null) {
@@ -285,6 +289,18 @@ public class DanmakuSurfaceView extends SurfaceView implements IDanmakuView, IDa
         }
     }
     
+    protected void stopDrawHandler(DrawHandler drawHandler) {
+        drawHandler.quit();
+    }
+
+    protected boolean usesCanvasSurface() {
+        return true;
+    }
+
+    protected DrawHandler createDrawHandler(Looper looper, boolean visible) {
+        return new DrawHandler(looper, this, visible);
+    }
+
     protected Looper getLooper(int type){
         if (mHandlerThread != null) {
             try {
@@ -317,16 +333,32 @@ public class DanmakuSurfaceView extends SurfaceView implements IDanmakuView, IDa
 
     private void prepare() {
         if (handler == null)
-            handler = new DrawHandler(getLooper(mDrawingThreadType), this, mDanmakuVisible);
+            handler = createDrawHandler(getLooper(mDrawingThreadType), mDanmakuVisible);
+        handler.setDanmakuContext(mDanmakuContext);
         handler.setClock(mClock);
     }
 
     @Override
     public void prepare(BaseDanmakuParser parser) {
-    	prepare();
+        prepare(parser, DanmakuContext.legacy());
+    }
+
+    @Override
+    public void prepare(BaseDanmakuParser parser, DanmakuContext context) {
+        DanmakuContext nextContext = context != null ? context : DanmakuContext.legacy();
+        if (handler != null && mDanmakuContext != nextContext) {
+            stopDraw();
+        }
+        mDanmakuContext = nextContext;
+        prepare();
         handler.setParser(parser);
         handler.setCallback(mCallback);
         handler.prepare();
+    }
+
+    @Override
+    public DanmakuContext getDanmakuContext() {
+        return mDanmakuContext;
     }
 
     @Override

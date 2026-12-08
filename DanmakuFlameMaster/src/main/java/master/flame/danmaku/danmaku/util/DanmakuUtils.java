@@ -16,17 +16,17 @@
 
 package master.flame.danmaku.danmaku.util;
 
+import java.util.Arrays;
+
 import master.flame.danmaku.danmaku.model.BaseDanmaku;
 import master.flame.danmaku.danmaku.model.IDisplayer;
+import master.flame.danmaku.danmaku.model.L2RDanmaku;
+import master.flame.danmaku.danmaku.model.R2LDanmaku;
 import master.flame.danmaku.danmaku.model.android.AndroidDisplayer;
 import master.flame.danmaku.danmaku.model.android.DrawingCache;
 import master.flame.danmaku.danmaku.model.android.DrawingCacheHolder;
 
 public class DanmakuUtils {
-
-    // 缓存数组，避免每次分配新数组
-    private static final float[] sRect1 = new float[4];
-    private static final float[] sRect2 = new float[4];
 
     /**
      * 检测两个弹幕是否会碰撞
@@ -65,6 +65,14 @@ public class DanmakuUtils {
         // 时间差超过持续时间或已超时则不碰撞
         if (dTime >= duration || d1.isTimeOut() || d2.isTimeOut()) {
             return false;
+        }
+
+        // Only the built-in scroll types have the rectangle implementation below
+        // reduced to projected horizontal edges. Preserve custom layout overrides.
+        boolean rightToLeft = type1 == BaseDanmaku.TYPE_SCROLL_RL;
+        Class<?> scrollClass = rightToLeft ? R2LDanmaku.class : L2RDanmaku.class;
+        if (d1.getClass() == scrollClass && d2.getClass() == scrollClass) {
+            return R2LDanmaku.willCrossEdge((R2LDanmaku) d1, (R2LDanmaku) d2, disp, currTime, rightToLeft);
         }
 
         // 检查当前时间点是否碰撞
@@ -115,14 +123,16 @@ public class DanmakuUtils {
             cache = new DrawingCache();
         }
 
-        cache.build((int) Math.ceil(danmaku.paintWidth), (int) Math.ceil(danmaku.paintHeight),
-                disp.getDensityDpi(), false);
-        DrawingCacheHolder holder = cache.get();
-        if (holder != null) {
-            AndroidDisplayer.drawDanmaku(danmaku, holder.canvas, 0, 0, false);
-            if (disp.isHardwareAccelerated()) {
-                holder.splitWith(disp.getWidth(), disp.getHeight(),
-                        disp.getMaximumCacheWidth(), disp.getMaximumCacheHeight());
+        synchronized (cache) {
+            cache.build((int) Math.ceil(danmaku.paintWidth), (int) Math.ceil(danmaku.paintHeight),
+                    disp.getDensityDpi(), false);
+            DrawingCacheHolder holder = cache.get();
+            if (holder != null) {
+                AndroidDisplayer.drawDanmaku(danmaku, holder.canvas, 0, 0, false);
+                if (disp.isHardwareAccelerated()) {
+                    holder.splitWith(disp.getWidth(), disp.getHeight(),
+                            disp.getMaximumCacheWidth(), disp.getMaximumCacheHeight());
+                }
             }
         }
         return cache;
@@ -130,6 +140,20 @@ public class DanmakuUtils {
 
     public static int getCacheSize(int w, int h) {
         return w * h * 4;
+    }
+
+    /** A bitmap may be shared only when the per-item raster inputs match. */
+    public static boolean isExactDrawingCacheMatch(BaseDanmaku cached, BaseDanmaku requested) {
+        return cached.paintWidth == requested.paintWidth
+                && cached.paintHeight == requested.paintHeight
+                && cached.textSize == requested.textSize
+                && cached.padding == requested.padding
+                && cached.textColor == requested.textColor
+                && cached.textShadowColor == requested.textShadowColor
+                && cached.underlineColor == requested.underlineColor
+                && cached.borderColor == requested.borderColor
+                && cached.text != null && cached.text.equals(requested.text)
+                && Arrays.equals(cached.lines, requested.lines);
     }
 
     private static boolean textEquals(CharSequence a, CharSequence b) {

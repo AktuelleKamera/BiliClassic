@@ -51,6 +51,7 @@ import tv.biliclassic.model.LiveDanmaku;
 import tv.biliclassic.util.NetWorkUtil;
 import tv.biliclassic.util.SharedPreferencesUtil;
 import tv.danmaku.ijk.media.player.IMediaPlayer;
+import tv.danmaku.ijk.media.player.IjkMediaPlayer;
 
 import tv.biliclassic.util.SdkHelper;
 public class DanmakuManager {
@@ -88,13 +89,18 @@ public class DanmakuManager {
 
     private IDanmakuView mDanmakuView;
     private SimpleDanmakuEngine mSimpleEngine;
+    private IjkMediaPlayer mSharedDanmakuPlayer;
+    private boolean mRequestIndependentGles;
+    private boolean mVideoTextureView;
     private String mDanmakuUrl;
     private File mDanmakuCacheFile;
     private boolean mEnabled = true;
     private boolean mLoaded;
-    private boolean mPaused;
+    private boolean mPaused = true;
     private OnLoadListener mLoadListener;
     private boolean mDanmakuLoadStarted;
+    private Runnable mOpeningFrameReady;
+    private long mOpeningFramePosition;
 
     public interface OnLoadListener {
         void onLoadStarted();
@@ -134,7 +140,6 @@ public class DanmakuManager {
     private boolean mDanmakuStarted;
     private boolean mTransparencyHidden;
     private boolean mSeekPending;
-    private long mSeekTarget;
     private boolean mReleased;
 
     // ===== 生放送弹幕专用状态 =====
@@ -173,6 +178,10 @@ public class DanmakuManager {
         mOfflineDanmakuFile = danmakuFile;
     }
 
+    public void setVideoTextureView(boolean textureView) {
+        mVideoTextureView = textureView;
+    }
+
     public static boolean isSimpleEngineEnabled() {
         int mode = SharedPreferencesUtil.getInt(SharedPreferencesUtil.DANMAKU_ENGINE_MODE, -1);
         if (SharedPreferencesUtil.getBoolean(KEY_ENGINE_MANUAL, false)) {
@@ -203,9 +212,11 @@ public class DanmakuManager {
 
     public void init() {
         mReleased = false;
+        mPaused = true;
         mDanmakuStarted = false;
-        mVideoStarted = false;
-        mUseSimpleEngine = isSimpleEngineEnabled();
+        mVideoStarted = mIsLive;
+        mUseSimpleEngine = getDfmGlesBenchmarkVersion() == 0 && !isDfmCanvasBenchmark()
+                && (isIndependentGlesBenchmark() || isSimpleEngineEnabled());
 
         // 应用内诊断日志（无需 adb，开关默认关）：记录引擎选择与设备关键信息，供卡顿/崩溃排查
         try {
@@ -282,10 +293,14 @@ public class DanmakuManager {
         mDanmakuView.setCallback(new DrawHandler.Callback() {
             @Override
             public void prepared() {
-                if (mReleased || mDanmakuView == null) return;
-                mLoaded = true;
-                flushPendingLive();
-                if (mEnabled && !mPaused) mDanmakuView.start();
+                mActivity.runOnUiThread(new Runnable() {
+                    public void run() {
+                        if (mReleased || mDanmakuView == null) return;
+                        mLoaded = true;
+                        flushPendingLive();
+                        startFullEngineIfReady();
+                    }
+                });
             }
 
             @Override
@@ -425,51 +440,171 @@ public class DanmakuManager {
         mSimpleEngine = new SimpleDanmakuEngine(mActivity);
         mSimpleEngine.setScaleTextSize(getSavedTextSize());
         mContainer.removeAllViews();
-        String mode = resolveRenderMode();
+        boolean gpuBenchmark = isIndependentGlesBenchmark();
+        String mode = gpuBenchmark ? "surface" : resolveRenderMode();
+        String benchMode = tv.biliclassic.BuildConfig.PLAYBACK_BENCHMARK
+                ? mActivity.getIntent().getStringExtra("bili_bench_surface") : null;
+        int requestedGles = requestedGlesVersion(mode);
+        boolean es2 = requestedGles == 2;
+        boolean es3 = requestedGles == 3 || (gpuBenchmark && "timeline-es3".equals(benchMode));
+        mRequestIndependentGles = es2 || es3 || gpuBenchmark;
         View host;
         if ("view".equals(mode)) {
             host = new SimpleDanmakuViewPresenter(mActivity, mSimpleEngine);
-        } else if ("texture".equals(mode) && SdkHelper.getSdkInt() >= 14) {
+        } else if (("texture".equals(mode) || mode.startsWith("texture-es"))
+                && SdkHelper.getSdkInt() >= 14) {
             try {
-                host = SimpleDanmakuTexturePresenterFactory.create(mActivity, mSimpleEngine);
+                host = SimpleDanmakuTexturePresenterFactory.create(mActivity, mSimpleEngine, requestedGles);
             } catch (Throwable t) {
-                host = new SimpleDanmakuSurfacePresenter(mActivity, mSimpleEngine);
+                host = new SimpleDanmakuViewPresenter(mActivity, mSimpleEngine);
             }
         } else {
-            host = new SimpleDanmakuSurfacePresenter(mActivity, mSimpleEngine);
+            host = new SimpleDanmakuSurfacePresenter(mActivity, mSimpleEngine, es3);
         }
         mSimpleEngine.setPresenter((SimpleDanmakuEngine.Presenter) host);
+        boolean surfaceHost = host instanceof SimpleDanmakuSurfacePresenter;
+        boolean textureHost = host instanceof SimpleDanmakuEngine.TimelineTexturePresenter;
+        String defaultSurfaceMode = SdkHelper.getSdkInt() >= 8 ? "timeline" : "copy";
+        String surfaceMode = getSystemProperty("persist.biliclassic.bt5.surface", defaultSurfaceMode);
+        boolean measureSurface = "1".equals(
+                getSystemProperty("persist.biliclassic.bt5.measure", "0"));
+        int renderPriority = Thread.MIN_PRIORITY;
+        boolean compactTimeline = "1".equals(getSystemProperty("persist.biliclassic.bt5.compact", "0"));
+        if (es2 || es3) {
+            surfaceMode = "timeline";
+        }
+        if (es3) {
+            compactTimeline = true;
+        }
+        if (tv.biliclassic.BuildConfig.PLAYBACK_BENCHMARK) {
+            if ("copy".equals(benchMode) || "direct".equals(benchMode)
+                    || "timeline".equals(benchMode)) surfaceMode = benchMode;
+            if ("timeline-legacy".equals(benchMode)) surfaceMode = "timeline";
+            if ("timeline-shared".equals(benchMode) || gpuBenchmark) surfaceMode = "timeline";
+            compactTimeline = "timeline".equals(benchMode) || "timeline-shared".equals(benchMode)
+                    || gpuBenchmark || es3;
+            measureSurface = mActivity.getIntent().getBooleanExtra("bili_bench_surface_measure", false);
+            int benchPriority = mActivity.getIntent().getIntExtra("bili_bench_danmaku_priority", 0);
+            if (benchPriority >= Thread.MIN_PRIORITY && benchPriority <= Thread.MAX_PRIORITY) {
+                renderPriority = benchPriority;
+            }
+        }
+        boolean timelineSurface = (surfaceHost || (textureHost && requestedGles != 0))
+                && "timeline".equals(surfaceMode);
+        boolean directSurface = timelineSurface || (surfaceHost && "direct".equals(surfaceMode));
+        if (timelineSurface && textureHost) compactTimeline = true;
+        if (timelineSurface && !tv.biliclassic.BuildConfig.PLAYBACK_BENCHMARK) {
+            renderPriority = 3;
+        }
+        mSimpleEngine.configureSurface(directSurface, timelineSurface, measureSurface, renderPriority);
+        mSimpleEngine.setCompactTimeline(compactTimeline);
+        if (timelineSurface && tv.biliclassic.BuildConfig.PLAYBACK_BENCHMARK) {
+            int tilePriority = mActivity.getIntent().getIntExtra("bili_bench_tile_priority", 0);
+            if (tilePriority >= Thread.MIN_PRIORITY && tilePriority <= Thread.MAX_PRIORITY) {
+                mSimpleEngine.setTimelineWorkerPriority(tilePriority);
+            }
+        }
+        String hostKind = surfaceHost ? "surface" : textureHost ? "texture" : "view";
+        android.util.Log.i("BT-5", "host=" + hostKind
+                + " directSurface=" + directSurface + " timelineSurface=" + timelineSurface
+                + " measure=" + measureSurface
+                + " priority=" + renderPriority);
         mContainer.addView(host, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
     }
 
+    private boolean isIndependentGlesBenchmark() {
+        if (!tv.biliclassic.BuildConfig.PLAYBACK_BENCHMARK
+                || !mActivity.getIntent().getBooleanExtra("bili_playback_benchmark", false)) return false;
+        String mode = mActivity.getIntent().getStringExtra("bili_bench_surface");
+        return "timeline-es2".equals(mode) || "timeline-es3".equals(mode);
+    }
+
+    private int getDfmGlesBenchmarkVersion() {
+        if (!tv.biliclassic.BuildConfig.PLAYBACK_BENCHMARK
+                || !mActivity.getIntent().getBooleanExtra("bili_playback_benchmark", false)) return 0;
+        String mode = mActivity.getIntent().getStringExtra("bili_bench_surface");
+        return "dfm-gles3".equals(mode) ? 3 : "dfm-gles2".equals(mode) ? 2 : 0;
+    }
+
+    private boolean isDfmCanvasBenchmark() {
+        return tv.biliclassic.BuildConfig.PLAYBACK_BENCHMARK
+                && mActivity.getIntent().getBooleanExtra("bili_playback_benchmark", false)
+                && "dfm-view".equals(mActivity.getIntent().getStringExtra("bili_bench_surface"));
+    }
+
+    private static String getSystemProperty(String key, String fallback) {
+        try {
+            Class<?> properties = Class.forName("android.os.SystemProperties");
+            Object value = properties.getMethod("get", String.class, String.class)
+                    .invoke(null, key, fallback);
+            return value instanceof String ? (String) value : fallback;
+        } catch (Throwable ignored) {
+            return fallback;
+        }
+    }
+
     /**
      * 解析弹幕渲染方式：
-     *   视频=TextureView → View（默认）或 TextureView
-     *     —— 禁止 Surface：Surface 弹幕会在窗口挖洞、把窗口层里的 TextureView 视频一起
-     *        挖掉（黑屏）。Texture 弹幕为可选（软件 lockCanvas，较慢）。
-     *   视频=SurfaceView → SurfaceView（默认）或 View
-     *     —— 禁止 Texture：这个组合没测过，先不开放（懒得测了）。
+     * TextureView 视频只能和窗口内的弹幕层合成，避免透明 SurfaceView 挖洞。
      */
     private String resolveRenderMode() {
-        if (isVideoTextureView()) {
+        if (isDfmCanvasBenchmark()) return "dfm-view";
+        int sdk = SdkHelper.getSdkInt();
+        if (mVideoTextureView) {
             String mode = SharedPreferencesUtil.getString(KEY_RENDER_MODE, "view");
+            int gles = requestedGlesVersion(mode);
+            if (gles != 0) return mUseSimpleEngine ? "texture-es" + gles : "dfm-gles" + gles;
             return "texture".equals(mode) ? "texture" : "view";
         }
-        String defaultMode = SdkHelper.getSdkInt() < 5 ? "view" : "surface";
+        String defaultMode = sdk < 5 ? "view" : "surface";
         String mode = SharedPreferencesUtil.getString(KEY_RENDER_MODE, defaultMode);
+        int gles = requestedGlesVersion(mode);
+        if (gles != 0) return mUseSimpleEngine ? "surface-es" + gles : "dfm-gles" + gles;
         return "view".equals(mode) ? "view" : "surface";
     }
 
-    /** 视频渲染方式是否为 TextureView（与 SettingsActivity.getRendererType 一致：1=TextureView） */
-    private static boolean isVideoTextureView() {
-        return SdkHelper.getSdkInt() >= 14
-                && tv.biliclassic.SettingsActivity.getRendererType() == 1;
+    private int requestedGlesVersion(String mode) {
+        int sdk = SdkHelper.getSdkInt();
+        if (sdk < (mVideoTextureView ? 14 : mUseSimpleEngine ? 8 : 12)) return 0;
+        if ("gles2".equals(mode) || "surface-es2".equals(mode) || "texture-es2".equals(mode)
+                || "dfm-gles2".equals(mode)) return 2;
+        if ("gles3".equals(mode) || "surface-es3".equals(mode) || "texture-es3".equals(mode)
+                || "dfm-gles3".equals(mode) || "gles-auto".equals(mode)) return sdk >= 18 ? 3 : 2;
+        return 0;
     }
 
     private IDanmakuView createDanmakuWidget() {
         String mode = resolveRenderMode();
+        if ("dfm-view".equals(mode)) return new DanmakuCanvasBenchmarkView(mActivity,
+                mActivity.getIntent().getBooleanExtra("bili_bench_legacy_view_pacing", true),
+                mActivity.getIntent().getBooleanExtra("bili_bench_cache_catch_up", false),
+                mActivity.getIntent().getBooleanExtra("bili_bench_exact_view_cache", false),
+                mActivity.getIntent().getBooleanExtra("bili_bench_view_draw_ack", false),
+                mActivity.getIntent().getBooleanExtra("bili_bench_background_cache_thread", false),
+                mActivity.getIntent().getBooleanExtra("bili_bench_display_priority", false),
+                mActivity.getIntent().getBooleanExtra("bili_bench_legacy_cache_schedule", true),
+                mActivity.getIntent().getBooleanExtra("bili_bench_display_update_priority", false),
+                mActivity.getIntent().getBooleanExtra("bili_bench_offscreen_canvas", false));
+        int benchVersion = getDfmGlesBenchmarkVersion();
+        int version = benchVersion != 0 ? benchVersion
+                : "dfm-gles3".equals(mode) ? 3 : "dfm-gles2".equals(mode) ? 2 : 0;
+        if (version != 0 && SdkHelper.getSdkInt() >= (version == 3 ? 18 : 12)) {
+            try {
+                Class<?> factory = Class.forName("tv.biliclassic.player.danmaku.DanmakuGlesViewFactory");
+                return (IDanmakuView) factory.getMethod(mVideoTextureView ? "createTexture" : "create",
+                        android.content.Context.class, Integer.TYPE,
+                        Boolean.TYPE).invoke(null, mActivity, Integer.valueOf(version),
+                        Boolean.valueOf(benchVersion != 0));
+            } catch (RuntimeException e) {
+                android.util.Log.w("DfmGles", "Cannot create DFM GLES View", e);
+            } catch (Exception e) {
+                android.util.Log.w("DfmGles", "Cannot load DFM GLES View", e);
+            } catch (LinkageError e) {
+                android.util.Log.w("DfmGles", "DFM GLES View unavailable", e);
+            }
+        }
         if ("view".equals(mode)) {
             return new DanmakuView(mActivity);
         }
@@ -477,10 +612,10 @@ public class DanmakuManager {
             try {
                 return DanmakuTextureViewFactory.create(mActivity);
             } catch (Throwable t) {
-                // TextureView 不可用则回落到 SurfaceView
+                // Keep the fallback in the same window as the video.
             }
         }
-        return new DanmakuSurfaceView(mActivity);
+        return mVideoTextureView ? new DanmakuView(mActivity) : new DanmakuSurfaceView(mActivity);
     }
 
     private void initFullEngine() {
@@ -559,8 +694,22 @@ public class DanmakuManager {
                 mContainer.setVisibility(View.INVISIBLE);
             } else if (mEnabled) {
                 mContainer.setVisibility(View.VISIBLE);
-                if (mDanmakuView != null && mVideoStarted && !mPaused) mDanmakuView.resume();
-                if (mSimpleEngine != null && mVideoStarted && !mPaused) mSimpleEngine.resumeDanmaku();
+                if (mVideoStarted && !mPaused) {
+                    if (mSimpleEngine != null) {
+                        if (mSeekPending) mSimpleEngine.seekTo(Math.max(0L, getCurrentVideoPosition()));
+                        mSeekPending = false;
+                        mSimpleEngine.resumeDanmaku();
+                    } else if (mDanmakuStarted && mDanmakuView != null) {
+                        if (mSeekPending) {
+                            mSeekPending = false;
+                            mDanmakuView.seekTo(Math.max(0L, getCurrentVideoPosition()));
+                        } else {
+                            mDanmakuView.resume();
+                        }
+                    } else {
+                        startFullEngineIfReady();
+                    }
+                }
             }
         }
         if (mSimpleEngine != null) mSimpleEngine.setDanmakuOpacity(alpha);
@@ -582,14 +731,21 @@ public class DanmakuManager {
 
     public void release() {
         mReleased = true;
+        cancelOpeningFrame();
         mDanmakuLoadStarted = false;
         stopLivePolling();
         dismissAllPanels();
+        if (mSharedDanmakuPlayer != null) {
+            mSharedDanmakuPlayer.setSharedDanmaku(null);
+            mSharedDanmakuPlayer = null;
+        }
         if (mSimpleEngine != null) {
             mSimpleEngine.releaseDanmaku();
             mSimpleEngine = null;
         }
         if (mDanmakuView != null) {
+            if (mDanmakuView instanceof DanmakuCanvasBenchmarkView)
+                ((DanmakuCanvasBenchmarkView) mDanmakuView).logBenchmarkSummary();
             mDanmakuView.release();
             mDanmakuView = null;
         }
@@ -615,6 +771,34 @@ public class DanmakuManager {
         long getCurrentPosition();
     }
 
+    public boolean attachSharedDanmaku(IjkMediaPlayer player) {
+        if (mSharedDanmakuPlayer == player) return true;
+        if (mSimpleEngine == null || mRequestIndependentGles || mIsLive || SdkHelper.getSdkInt() < 8
+                || !tv.biliclassic.player.LegacyGles2Probe.isAvailable())
+            return false;
+        try {
+            Class<?> impl = Class.forName("tv.biliclassic.player.danmaku.SimpleDanmakuSharedRenderer");
+            IjkMediaPlayer.SharedDanmaku callback = (IjkMediaPlayer.SharedDanmaku)
+                    impl.getConstructor(SimpleDanmakuEngine.class).newInstance(mSimpleEngine);
+            if (!player.setSharedDanmaku(callback)) return false;
+            mSharedDanmakuPlayer = player;
+            mSimpleEngine.enableSharedTimeline();
+            mSimpleEngine.setSurfaceRenderer("timeline-shared");
+            mContainer.removeAllViews();
+            return true;
+        } catch (Exception e) {
+            android.util.Log.w("BT-5", "Shared video surface unavailable", e);
+            return false;
+        } catch (LinkageError e) {
+            android.util.Log.w("BT-5", "Shared GLES2 renderer unavailable", e);
+            return false;
+        }
+    }
+
+    public boolean hasSharedDanmaku(IMediaPlayer player) {
+        return player != null && mSharedDanmakuPlayer == player;
+    }
+
     public void onVideoPrepared(IMediaPlayer mp) {
         mMediaPlayer = mp;
         setPositionProvider(new PositionProvider() {
@@ -634,7 +818,7 @@ public class DanmakuManager {
         mPosProvider = provider;
         mVideoPrepared = true;
         if (mSimpleEngine != null) {
-            mSimpleEngine.setTimeProvider(new SimpleDanmakuEngine.VideoTimeProvider() {
+        mSimpleEngine.setTimeProvider(new SimpleDanmakuEngine.VideoTimeProvider() {
                 public long getCurrentPosition() {
                     long pos = getCurrentVideoPosition();
                     return pos >= 0 ? pos : 0;
@@ -646,13 +830,40 @@ public class DanmakuManager {
     // 当前弹幕时钟（ms）：全引擎返回视图时钟，简易引擎直接跟随视频位置
     public void onVideoStarted() {
         mVideoStarted = true;
-        if (!mUseSimpleEngine && mLoaded && mEnabled && !mPaused
+        startFullEngineIfReady();
+    }
+
+    public boolean supportsOpeningFrame() {
+        return !mIsLive && !mReleased && mDanmakuLoadStarted && mEnabled && !mTransparencyHidden
+                && !mDanmakuStarted && mDanmakuView instanceof IDanmakuView.OpeningFrame;
+    }
+
+    public void prepareOpeningFrame(long position, Runnable onPresented) {
+        mOpeningFramePosition = position;
+        mOpeningFrameReady = onPresented;
+        prepareOpeningFrameIfLoaded();
+    }
+
+    private void prepareOpeningFrameIfLoaded() {
+        if (mOpeningFrameReady == null || !mLoaded || !supportsOpeningFrame()) return;
+        Runnable onPresented = mOpeningFrameReady;
+        mOpeningFrameReady = null;
+        ((IDanmakuView.OpeningFrame) mDanmakuView).prepareOpeningFrame(mOpeningFramePosition, onPresented);
+    }
+
+    public void cancelOpeningFrame() {
+        mOpeningFrameReady = null;
+        if (mDanmakuView instanceof IDanmakuView.OpeningFrame) {
+            ((IDanmakuView.OpeningFrame) mDanmakuView).cancelOpeningFrame();
+        }
+    }
+
+    private void startFullEngineIfReady() {
+        if (mVideoStarted && mLoaded && mEnabled && !mPaused && !mTransparencyHidden
                 && mDanmakuView != null && !mDanmakuStarted && !mReleased) {
-            long pos = getCurrentVideoPosition();
-            if (pos <= 0 && mSeekPending) pos = mSeekTarget;
-            mDanmakuView.start();
+            mDanmakuView.start(mIsLive ? 0L : Math.max(0L, getCurrentVideoPosition()));
             mDanmakuStarted = true;
-            if (pos > 0) mDanmakuView.seekTo(pos);
+            mSeekPending = false;
         }
     }
 
@@ -676,32 +887,41 @@ public class DanmakuManager {
         return 0;
     }
 
-    public void seekTo(long positionMs) {
-        if (mIsLive) return;
-        mSeekPending = true;
-        mSeekTarget = positionMs;
-        if (mSimpleEngine != null && mLoaded) {
-            mSimpleEngine.seekTo(positionMs);
-        } else if (mDanmakuView != null && mLoaded) {
-            mDanmakuView.seekTo(positionMs);
-        }
+    public void alignAfterSeek() {
+        // DFM seekTo also starts its frame loop. Defer it until video may run.
+        if (!mIsLive) mSeekPending = true;
     }
 
     public void pause() {
+        boolean wasPaused = mPaused;
         mPaused = true;
-        if (mSimpleEngine != null && mLoaded) {
+        if (mSimpleEngine != null) {
+            mSimpleEngine.setPlaybackAllowed(false);
             mSimpleEngine.pauseDanmaku();
-        } else if (mDanmakuView != null && mLoaded) {
+        } else if (mDanmakuView != null && mDanmakuStarted && !wasPaused) {
             mDanmakuView.pause();
         }
     }
 
     public void resume() {
+        boolean wasPaused = mPaused;
         mPaused = false;
-        if (mSimpleEngine != null && mLoaded) {
+        if (mTransparencyHidden || !mEnabled) return;
+        if (mSimpleEngine != null) {
+            mSimpleEngine.setPlaybackAllowed(true);
+            if (!mSimpleEngine.isLoaded()) mSimpleEngine.start();
+            if (mSeekPending) mSimpleEngine.seekTo(Math.max(0L, getCurrentVideoPosition()));
+            mSeekPending = false;
             mSimpleEngine.resumeDanmaku();
-        } else if (mDanmakuView != null && mLoaded) {
-            mDanmakuView.resume();
+        } else if (!mDanmakuStarted) {
+            startFullEngineIfReady();
+        } else if (mDanmakuView != null) {
+            if (mSeekPending) {
+                mSeekPending = false;
+                mDanmakuView.seekTo(Math.max(0L, getCurrentVideoPosition()));
+            } else if (wasPaused) {
+                mDanmakuView.resume();
+            }
         }
     }
 
@@ -1155,34 +1375,19 @@ public class DanmakuManager {
             mDanmakuView.setCallback(new DrawHandler.Callback() {
                 @Override
                 public void prepared() {
-                    if (mReleased || mDanmakuView == null) return;
-                    android.util.Log.e("DanmakuManager", "弹幕引擎准备完毕");
-                    try {
-                        tv.biliclassic.util.LogFileUtil.diag("Danmaku", "完整引擎准备完毕");
-                    } catch (Throwable t) {
-                    }
-                    mLoaded = true;
-                    notifyLoadFinished(true);
-                    if (mEnabled && mVideoStarted && !mPaused) {
-                        long pos = getCurrentVideoPosition();
-                        if (pos <= 0 && mSeekPending) pos = mSeekTarget;
-                        mDanmakuView.start();
-                        mDanmakuStarted = true;
-                        if (pos > 0) mDanmakuView.seekTo(pos);
-                    }
+                    mActivity.runOnUiThread(new Runnable() {
+                        public void run() {
+                            if (mReleased || mDanmakuView == null) return;
+                            mLoaded = true;
+                            notifyLoadFinished(true);
+                            prepareOpeningFrameIfLoaded();
+                            startFullEngineIfReady();
+                        }
+                    });
                 }
 
                 @Override
                 public void updateTimer(DanmakuTimer timer) {
-                    if (mVideoPrepared && mSeekPending) {
-                        try {
-                            long pos = getCurrentVideoPosition();
-                            if (pos >= 0 && Math.abs(pos - mSeekTarget) < 500) {
-                                timer.update(pos);
-                                mSeekPending = false;
-                            }
-                        } catch (Exception ignored) {}
-                    }
                 }
             });
 
