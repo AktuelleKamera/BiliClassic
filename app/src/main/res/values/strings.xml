@@ -217,6 +217,11 @@
     <string name="videodetail_toast_copied">已复制: %s</string>
     <string name="update_channel_fg">更新检查运行中</string>
     <string name="update_channel_result">更新检查结果</string>
+    <string name="update_download_channel">应用更新</string>
+    <string name="update_download_started">正在下载更新…</string>
+    <string name="update_download_progress">下载进度：%1$d%%</string>
+    <string name="update_download_ready">更新包已下载，点击安装</string>
+    <string name="update_download_failed">更新下载或验证失败</string>
     <string name="update_notify_checking_title">检查更新</string>
     <string name="update_notify_checking_text">正在检查新版本...</string>
     <string name="update_notify_found_title">发现新版本</string>

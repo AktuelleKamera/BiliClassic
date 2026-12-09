@@ -27,6 +27,9 @@
 # Danmaku: JNI utilities
 -keep class tv.cjump.jni.** { *; }
 
+# WolfSSL: JNI entry points are resolved by their Java class/method names.
+-keep class tv.biliclassic.util.WolfTls { native <methods>; }
+
 # Danmaku: public API
 -keep class master.flame.danmaku.** { public protected *; }
 

@@ -172,7 +172,7 @@ public class UpdateUtil {
                 if (first.versionCode > currentCode) {
                     String msg = context.getString(R.string.update_msg_current, currentName) + "\n" +
                             context.getString(R.string.update_msg_latest, first.latest) + "\n\n" + first.changelog;
-                    showUpdateDialog(context, first.latest, msg, first.downloadUrl, first.forceUpdate);
+                    showUpdateDialog(context, first.latest, msg, first.updatePackage, first.forceUpdate);
                     if (callback != null) callback.onCheckComplete(true, context.getString(R.string.update_dialog_title, first.latest));
                 } else {
                     showNoUpdate(context, currentName, callback);
@@ -202,7 +202,7 @@ public class UpdateUtil {
                 String msg = context.getString(R.string.update_msg_current, currentName) + "\n" +
                         context.getString(R.string.update_msg_latest, currentBranch.latest) + "\n\n" + currentBranch.changelog;
                 showUpdateDialog(context, currentBranch.latest, msg,
-                        currentBranch.downloadUrl, currentBranch.forceUpdate);
+                        currentBranch.updatePackage, currentBranch.forceUpdate);
                 if (callback != null) callback.onCheckComplete(true, context.getString(R.string.update_dialog_title, currentBranch.latest));
                 return;
             }
@@ -213,7 +213,7 @@ public class UpdateUtil {
                 String msg = context.getString(R.string.update_msg_current, currentName) + "\n" +
                         context.getString(R.string.update_msg_latest, latest.latest) + "\n\n" +
                         context.getString(R.string.update_msg_skip_branches, higherBranches.size()) + "\n\n" + latest.changelog;
-                showUpdateDialog(context, latest.latest, msg, latest.downloadUrl, latest.forceUpdate);
+                showUpdateDialog(context, latest.latest, msg, latest.updatePackage, latest.forceUpdate);
                 if (callback != null) callback.onCheckComplete(true, context.getString(R.string.update_dialog_title, latest.latest));
                 return;
             }
@@ -257,7 +257,7 @@ public class UpdateUtil {
         String msg = context.getString(R.string.update_msg_current, currentName) + "\n" +
                 context.getString(R.string.update_msg_latest, latestName) + "\n\n" + getChangelog(json);
         showUpdateDialog(context, latestName, msg,
-                json.optString("download_url", ""), json.optBoolean("force_update", false));
+                UpdatePackage.select(json), json.optBoolean("force_update", false));
         if (callback != null) {
             callback.onCheckComplete(true, context.getString(R.string.update_dialog_title, latestName));
         }
@@ -306,7 +306,7 @@ public class UpdateUtil {
                 info.major = key;
                 info.latest = branch.optString("latest", "");
                 info.versionCode = branch.optInt("version_code", 0);
-                info.downloadUrl = branch.optString("download_url", "");
+                info.updatePackage = UpdatePackage.select(branch);
                 info.forceUpdate = branch.optBoolean("force_update", false);
                 info.enabled = branch.optBoolean("enabled", true);
                 info.changelog = getChangelog(branch);
@@ -382,7 +382,7 @@ public class UpdateUtil {
     private static void showUpdateDialog(final Context context,
                                          String versionName,
                                          String message,
-                                         final String downloadUrl,
+                                         final UpdatePackage updatePackage,
                                          boolean forceUpdate) {
         AlertDialog.Builder builder = new AlertDialog.Builder(tv.biliclassic.util.SdkHelper.dialogContext(DialogUtil.wrap(context)));
         builder.setTitle(context.getString(R.string.update_dialog_title, versionName));
@@ -390,7 +390,7 @@ public class UpdateUtil {
 
         builder.setPositiveButton(context.getString(R.string.update_btn_now), new DialogInterface.OnClickListener() {
             public void onClick(DialogInterface dialog, int which) {
-                openDownload(context, downloadUrl);
+                openDownload(context, updatePackage);
             }
         });
 
@@ -426,7 +426,7 @@ public class UpdateUtil {
         builder.setPositiveButton(context.getString(R.string.update_btn_upgrade, currentBranch.latest),
                 new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface dialog, int which) {
-                        openDownload(context, currentBranch.downloadUrl);
+                        openDownload(context, currentBranch.updatePackage);
                         if (callback != null) {
                             callback.onCheckComplete(true, context.getString(R.string.update_toast_start_download, currentBranch.latest));
                         }
@@ -437,7 +437,7 @@ public class UpdateUtil {
         builder.setNeutralButton(context.getString(R.string.update_btn_upgrade, latest.latest),
                 new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface dialog, int which) {
-                        openDownload(context, latest.downloadUrl);
+                        openDownload(context, latest.updatePackage);
                         if (callback != null) {
                             callback.onCheckComplete(true, context.getString(R.string.update_toast_start_download, latest.latest));
                         }
@@ -454,9 +454,9 @@ public class UpdateUtil {
         builder.show();
     }
 
-    private static void openDownload(Context context, String url) {
-        if (url != null && url.length() > 0) {
-            context.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+    private static void openDownload(Context context, UpdatePackage updatePackage) {
+        if (updatePackage != null) {
+            UpdateDownloadService.start(context, updatePackage);
         } else {
             Toast.makeText(context, context.getString(R.string.invalid_download_url), Toast.LENGTH_SHORT).show();
         }
@@ -466,7 +466,7 @@ public class UpdateUtil {
         String major;
         String latest;
         int versionCode;
-        String downloadUrl;
+        UpdatePackage updatePackage;
         boolean forceUpdate;
         boolean enabled;
         String changelog;

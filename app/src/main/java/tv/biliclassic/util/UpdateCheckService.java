@@ -167,8 +167,8 @@ public class UpdateCheckService extends Service {
                 }
             }
 
-            Intent intent = new Intent(Intent.ACTION_VIEW,
-                    android.net.Uri.parse("http://www.biliclassic.cn"));
+            Intent intent = new Intent(this, tv.biliclassic.MainActivity.class);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
             PendingIntent pi;
             if (SdkHelper.getSdkInt() >= 23) {
                 pi = PendingIntent.getActivity(this, 0, intent,

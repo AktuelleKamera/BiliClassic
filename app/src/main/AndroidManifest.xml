@@ -14,6 +14,8 @@
     <uses-permission android:name="android.permission.WRITE_SETTINGS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.NFC" />
     <uses-feature android:name="android.hardware.nfc" android:required="false" />
     <uses-feature android:name="android.hardware.nfc.hce" android:required="false" />
@@ -332,6 +334,11 @@
             android:screenOrientation="unspecified" />
 
         <activity
+            android:name=".util.UpdateInstallActivity"
+            android:exported="false"
+            android:screenOrientation="portrait" />
+
+        <activity
             android:name=".player.BiliPlayerActivity"
             android:exported="true"
             android:configChanges="orientation|screenSize|keyboardHidden"
@@ -364,6 +371,10 @@
         <!-- 更新检查后台服务 -->
         <service
             android:name=".util.UpdateCheckService"
+            android:exported="false" />
+
+        <service
+            android:name=".util.UpdateDownloadService"
             android:exported="false" />
 
         <!-- 外部播放器在线播放本地代理持有服务 -->

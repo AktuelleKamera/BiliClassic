@@ -23,6 +23,10 @@ public final class WolfTls {
                 || !SharedPreferencesUtil.getBoolean("tls12_wolfssl", false)) {
             return false;
         }
+        return tryLoad();
+    }
+
+    public static synchronized boolean tryLoad() {
         if (sLoaded == null) {
             boolean loaded = false;
             try {
