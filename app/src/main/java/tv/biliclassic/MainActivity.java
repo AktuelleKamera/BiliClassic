@@ -468,7 +468,8 @@ public class MainActivity extends BaseActivity {
 
             int latestVersionCode = json.optInt("version_code", 0);
             String latestVersionName = json.optString("version", "");
-            String downloadUrl = json.optString("download_url", "");
+            tv.biliclassic.util.UpdatePackage updatePackage =
+                    tv.biliclassic.util.UpdatePackage.select(json);
             boolean forceUpdate = json.optBoolean("force_update", false);
             int minSdk = json.optInt("min_sdk", 0);
 
@@ -503,13 +504,15 @@ public class MainActivity extends BaseActivity {
             }
 
             if (hasUpdate) {
-                showAutoUpdateDialog(latestVersionName, changelog, downloadUrl, forceUpdate);
+                showAutoUpdateDialog(latestVersionName, changelog, updatePackage, forceUpdate);
             }
 
         } catch (Exception e) {}
     }
 
-    private void showAutoUpdateDialog(String versionName, String changelog, final String downloadUrl, boolean forceUpdate) {
+    private void showAutoUpdateDialog(String versionName, String changelog,
+                                      final tv.biliclassic.util.UpdatePackage updatePackage,
+                                      boolean forceUpdate) {
         AlertDialog.Builder builder = new AlertDialog.Builder(tv.biliclassic.util.SdkHelper.dialogContext(DialogUtil.wrap(this)));
         builder.setTitle("发现新版本: " + versionName);
 
@@ -521,10 +524,8 @@ public class MainActivity extends BaseActivity {
         builder.setPositiveButton("立即更新", new DialogInterface.OnClickListener() {
             @Override
             public void onClick(DialogInterface dialog, int which) {
-                if (downloadUrl != null && downloadUrl.length() > 0) {
-                    Intent intent = new Intent(Intent.ACTION_VIEW);
-                    intent.setData(Uri.parse(downloadUrl));
-                    startActivity(intent);
+                if (updatePackage != null) {
+                    tv.biliclassic.util.UpdateDownloadService.start(MainActivity.this, updatePackage);
                 } else {
                     Toast.makeText(MainActivity.this, MainActivity.this.getString(R.string.invalid_download_url), Toast.LENGTH_SHORT).show();
                 }
@@ -1617,17 +1618,16 @@ public class MainActivity extends BaseActivity {
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
             return;
         }
-        // 非竖屏推荐页：恢复 BaseActivity 的设备默认方向，不强制横屏
+        // 非竖屏推荐页：与 BaseActivity 使用相同的方向策略。
+        // 横屏开关关闭时必须先锁定竖屏，不能因 values-large 把大屏手机识别为平板后放开 sensor。
         if (tv.biliclassic.util.DeviceUtil.isTv(this)) {
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+        } else if (!shouldEnableLandscape()) {
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
         } else if (tv.biliclassic.util.SdkHelper.getBooleanResource(getResources(), R.bool.is_tablet)) {
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR);
-        } else if (shouldEnableLandscape()) {
-            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
-        } else if (isHardwareKeyboardDevice()) {
-            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
         } else {
-            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
         }
     }
 
