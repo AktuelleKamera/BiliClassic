@@ -120,7 +120,8 @@ public class FavoriteVideoAdapter extends BaseObservableAdapter<VideoCard> {
         holder.author.setText(item.upName != null ? item.upName : "未知UP主");
         holder.play.setText(item.view != null ? item.view : "0观看");
 
-        ImageLoader.bind(holder.cover, item.cover, R.drawable.bili_default_image_tv_with_bg, 96, 61);
+        ImageLoader.bind(holder.cover, item.cover, R.drawable.bili_default_image_tv_with_bg,
+                mMetro ? 108 : 96, mMetro ? 61 : 54);
 
         final int pos = position;
         final VideoCard clickItem = item;

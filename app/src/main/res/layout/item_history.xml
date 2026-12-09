@@ -14,7 +14,7 @@
         <!-- 封面容器（带边框叠加层） -->
         <FrameLayout
             android:id="@+id/cover_container"
-            android:layout_width="80dp"
+            android:layout_width="102dp"
             android:layout_height="60dp"
             android:background="@drawable/bili_thumb_boarder"
             android:padding="3dp">

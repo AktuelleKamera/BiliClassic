@@ -109,7 +109,7 @@ public class FavoriteFolderAdapter extends BaseObservableAdapter<FavoriteFolder>
             badge.setVisibility(item.isPrivate ? View.VISIBLE : View.GONE);
         }
 
-        ImageLoader.bind(holder.cover, item.cover, R.drawable.bili_default_image_tv_with_bg, 86, 56);
+        ImageLoader.bind(holder.cover, item.cover, R.drawable.bili_default_image_tv_with_bg, 96, 54);
 
         // ====== 点击：直接使用本次 getView 绑定的 item（避免 convertView 复用 + fid 相同导致跳错） ======
         final long clickedFid = item.fid;

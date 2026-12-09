@@ -67,7 +67,7 @@ public class HistoryAdapter extends BaseObservableAdapter<VideoCard> {
         holder.upName.setText(item.upName);
         holder.progress.setText(item.view);
 
-        ImageLoader.bind(holder.cover, item.cover, R.drawable.bili_default_image_tv_with_bg, 76, 56);
+        ImageLoader.bind(holder.cover, item.cover, R.drawable.bili_default_image_tv_with_bg, 96, 54);
 
         final int pos = position;
         final VideoCard clickItem = item;

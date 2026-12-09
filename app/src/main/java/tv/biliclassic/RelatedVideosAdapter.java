@@ -97,13 +97,15 @@ public class RelatedVideosAdapter extends BaseObservableAdapter<VideoCard> {
         holder.progress.setText(item.view);
 
         // 按封面框实际尺寸解码（横版 item_history / 竖版 item_bangumi_follow 自适应）
-        int dpW = 76, dpH = 56;
+        int dpW = 96, dpH = 54;
         if (holder.coverContainer != null) {
             android.view.ViewGroup.LayoutParams lp = holder.coverContainer.getLayoutParams();
             if (lp != null && lp.width > 0 && lp.height > 0) {
                 float dens = context.getResources().getDisplayMetrics().density;
-                dpW = Math.round(lp.width / dens);
-                dpH = Math.round(lp.height / dens);
+                dpW = Math.max(1, Math.round((lp.width - holder.coverContainer.getPaddingLeft()
+                        - holder.coverContainer.getPaddingRight()) / dens));
+                dpH = Math.max(1, Math.round((lp.height - holder.coverContainer.getPaddingTop()
+                        - holder.coverContainer.getPaddingBottom()) / dens));
             }
         }
         ImageLoader.bind(holder.cover, item.cover, R.drawable.bili_default_image_tv_with_bg, dpW, dpH);
