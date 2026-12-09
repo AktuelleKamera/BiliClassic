@@ -224,13 +224,18 @@ public class UserInfoApi {
                     }
                     for (int i = 0; i < vlist.length(); i++) {
                         JSONObject card = vlist.getJSONObject(i);
-                        String cover = card.getString("pic");
-                        long play = card.getLong("play");
-                        String playStr = StringUtil.toWan(play) + "观看";
-                        long aid = card.getLong("aid");
-                        String bvid = card.getString("bvid");
-                        String upName = card.getString("author");
-                        String title = card.getString("title");
+                        String cover = card.optString("pic", "");
+                        String playRaw = card.optString("play", "").trim();
+                        String playStr = playRaw;
+                        try {
+                            playStr = StringUtil.toWan(Long.parseLong(playRaw)) + "观看";
+                        } catch (Exception ignored) {
+                            // 已注销/不可见稿件可能返回 "--"，按占位文本显示，不要让整页加载失败。
+                        }
+                        long aid = card.optLong("aid", 0L);
+                        String bvid = card.optString("bvid", "");
+                        String upName = card.optString("author", "");
+                        String title = card.optString("title", "");
                         videoList.add(new VideoCard(title, upName, playStr, cover, aid, bvid, "video"));
                     }
                     Log.e(TAG, "获取到 " + vlist.length() + " 个视频");
