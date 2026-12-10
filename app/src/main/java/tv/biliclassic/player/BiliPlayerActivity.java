@@ -4430,6 +4430,13 @@ mDashTsSeekThread = null;
         if (!"auto".equals(selected)) return selected;
 
         int sdk = SdkHelper.getSdkInt();
+        // A PXA920H-based GT-S7508 can create an ES2 context, but IJK's ES2 and
+        // YV12 output flickers. Until other Marvell GPUs are verified, use the
+        // known-good RGB565 path for automatic software decoding on Marvell devices.
+        if (decoderType == DECODER_IJK_SOFT
+                && tv.biliclassic.util.DeviceUtils.isMarvellDevice()) {
+            return "fcc-rv16";
+        }
         // The legacy IJK GLES2 path needs ANativeWindow, available from API 9.
         // Overlay rendering is a GPU capability question: LegacyGles2Probe
         // verifies real ES2 support by creating an EGL context, so devices

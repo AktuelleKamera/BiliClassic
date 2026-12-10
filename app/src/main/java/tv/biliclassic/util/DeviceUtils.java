@@ -65,6 +65,24 @@ public class DeviceUtils {
         return value == null ? "" : value;
     }
 
+    /** Marvell video-output compatibility fallback; manually selected formats are unaffected. */
+    public static boolean isMarvellDevice() {
+        return containsIgnoreCase(getDeviceManufacturer(), "marvell")
+                || containsIgnoreCase(getDeviceBrand(), "marvell")
+                || containsIgnoreCase(getDeviceModel(), "marvell")
+                || containsIgnoreCase(getDevice(), "marvell")
+                || containsIgnoreCase(getProduct(), "marvell")
+                || containsIgnoreCase(getHardware(), "marvell")
+                || containsIgnoreCase(getBoard(), "marvell")
+                || containsIgnoreCase(getHardware(), "pxa")
+                || containsIgnoreCase(getBoard(), "pxa");
+    }
+
+    private static boolean containsIgnoreCase(String value, String token) {
+        return value != null && value.toUpperCase(java.util.Locale.US)
+                .contains(token.toUpperCase(java.util.Locale.US));
+    }
+
     public static String getSdk() {
         String value = getBuildFieldStatic("VERSION", "SDK");
         return value == null ? "" : value;
