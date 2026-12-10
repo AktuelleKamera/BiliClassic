@@ -150,6 +150,10 @@
 
         <TextView
             style="@style/AboutBodyText"
+            android:text="https://github.com/Ntxp85/nico_legacy" />
+
+        <TextView
+            style="@style/AboutBodyText"
             android:text="https://gitee.com/RobinNotBad/BiliClient" />
 
         <TextView
@@ -249,6 +253,14 @@
                 <TextView
                     style="@style/AboutTableText"
                     android:text="@string/bili_about_marible_hearn" />
+                <TextView
+                    style="@style/AboutTableText"
+                    android:text="@string/bili_about_winsp" />
+            </TableRow>
+            <TableRow>
+                <TextView
+                    style="@style/AboutTableText"
+                    android:text="@string/bili_about_sakura" />
                 <TextView
                     style="@style/AboutTableText"
                     android:text="@string/bili_about_mc_windows" />

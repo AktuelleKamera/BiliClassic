@@ -92,7 +92,7 @@
     <string translatable="false" name="bili_about_cctyl">cctyl</string>
     <string translatable="false" name="bili_about_xiaosuyang">小蘇陽</string>
     <string translatable="false" name="bili_about_wcxawa">wcxawa</string>
-    <string translatable="false" name="bili_about_moreixima">moreixima</string>
+    <string translatable="false" name="bili_about_moreixima">森ぃま七緒</string>
     <string translatable="false" name="bili_about_liumu">六木视觉</string>
     <string translatable="false" name="bili_about_chuichui">锤锤的总督</string>
     <string translatable="false" name="bili_about_nullnanerror">NullNanError</string>
@@ -103,6 +103,8 @@
     <string translatable="false" name="bili_about_budong">不懂普通话的科技控</string>
     <string translatable="false" name="bili_about_marible_hearn">Marible_Hearn</string>
     <string translatable="false" name="bili_about_not_shikieimaru">不是射命丸文</string>
+    <string translatable="false" name="bili_about_sakura">樱花飘落的双叶</string>
+    <string translatable="false" name="bili_about_winsp">WindowsVistaSP</string>
     <string name="biliplayeractivity_toast_65e0_1">无视频源</string>
     <string name="following_list_empty">还没有关注任何人</string>
     <string name="following_list_load_fail">加载失败，请重试</string>

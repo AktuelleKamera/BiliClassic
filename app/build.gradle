@@ -21,8 +21,8 @@ android {
         minSdkVersion 1
         targetSdkVersion 29
         versionCode project.hasProperty('benchmarkVersionCode')
-                ? project.property('benchmarkVersionCode').toInteger() : 5250
-        versionName "0.5.3-alpha"
+                ? project.property('benchmarkVersionCode').toInteger() : 5300
+        versionName "0.5.3"
         buildConfigField 'boolean', 'PLAYBACK_BENCHMARK',
                 project.hasProperty('benchmarkJniDir') ? 'true' : 'false'
 
