@@ -119,6 +119,9 @@ public class MetroHomeActivity extends BaseActivity {
         mProfileFrag = (MetroProfileFragment) fm.findFragmentByTag("profile");
         mHistoryFrag = (MetroHistoryFragment) fm.findFragmentByTag("history");
         mFavoriteFrag = (MetroFavoriteFragment) fm.findFragmentByTag("favorite");
+        // FragmentManager may restore a folder page after Activity recreation.
+        // Keep its reference so every navigation path can hide it with the other detail pages.
+        mFolderVideoFrag = (MetroFolderVideoFragment) fm.findFragmentByTag("folder_video");
         FragmentTransaction ft = fm.beginTransaction();
         if (mRecommendFrag == null) {
             mRecommendFrag = new MetroRecommendFragment();
@@ -142,6 +145,7 @@ public class MetroHomeActivity extends BaseActivity {
         hideFragmentView(mProfileFrag);
         hideFragmentView(mHistoryFrag);
         hideFragmentView(mFavoriteFrag);
+        hideFragmentView(mFolderVideoFrag);
 
         // 右下角电视水印
         ImageView watermark = (ImageView) findViewById(R.id.tv_watermark);
