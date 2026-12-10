@@ -263,9 +263,9 @@ public class VideoDetailFragment extends Fragment {
     }
 
     private void showNullTag() {
-        if (!isAdded() || getActivity() == null) return;
-        if (tagsContainer == null) return;
+        if (!isAdded() || getActivity() == null || tagsContainer == null) return;
         tagsContainer.removeAllViews();
+        tagsContainer.setVisibility(View.VISIBLE);
         TextView nullTag = createTagView("null");
         nullTag.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -718,6 +718,7 @@ public class VideoDetailFragment extends Fragment {
         }
 
         if (validTags.size() == 0) {
+            tagsContainer.setVisibility(View.VISIBLE);
             TextView nullTag = createTagView("null");
             nullTag.setOnClickListener(new View.OnClickListener() {
                 @Override
@@ -728,6 +729,7 @@ public class VideoDetailFragment extends Fragment {
             tagsContainer.addView(nullTag);
             return;
         }
+        tagsContainer.setVisibility(View.VISIBLE);
 
         // 可用宽度必须扣除 tags_container 自身左右 padding（XML 里各 10dp），
         // 否则每行会多塞 20dp 内容，最后一个标签溢出后被挤压竖排。

@@ -127,31 +127,44 @@ public class VideoInfoApi {
     }
 
     /**
-     * 通过 bvid 获取标签
+     * 通过 bvid 获取标签（HTTP：老系统无法协商 TLS1.2）
      */
     public static String getTags(String bvid) throws IOException, JSONException {
-        String url = "https://api.bilibili.com/x/tag/archive/tags?bvid=" + bvid;
+        String url = "http://api.bilibili.com/x/web-interface/view/detail/tag?bvid=" + bvid;
         JSONObject result = NetWorkUtil.getJson(url);
-        return analyzeTags(result.getJSONArray("data"));
+        if (result == null || result.optInt("code", -1) != 0) {
+            return "";
+        }
+        JSONArray data = result.optJSONArray("data");
+        return data != null ? analyzeTags(data) : "";
     }
 
     /**
-     * 通过 aid 获取标签
+     * 通过 aid 获取标签（HTTP：老系统无法协商 TLS1.2）
      */
     public static String getTags(long aid) throws IOException, JSONException {
-        String url = "https://api.bilibili.com/x/tag/archive/tags?aid=" + aid;
+        String url = "http://api.bilibili.com/x/web-interface/view/detail/tag?aid=" + aid;
         JSONObject result = NetWorkUtil.getJson(url);
-        return analyzeTags(result.getJSONArray("data"));
+        if (result == null || result.optInt("code", -1) != 0) {
+            return "";
+        }
+        JSONArray data = result.optJSONArray("data");
+        return data != null ? analyzeTags(data) : "";
     }
 
     /**
      * 解析标签 JSON
      */
     public static String analyzeTags(JSONArray tagJson) throws JSONException {
+        if (tagJson == null) return "";
         StringBuilder tags = new StringBuilder();
         for (int i = 0; i < tagJson.length(); i++) {
-            if (i > 0) tags.append("/");
-            tags.append(((JSONObject) tagJson.get(i)).getString("tag_name"));
+            JSONObject item = tagJson.optJSONObject(i);
+            if (item == null) continue;
+            String tagName = item.optString("tag_name", item.optString("name", ""));
+            if (tagName == null || tagName.length() == 0) continue;
+            if (tags.length() > 0) tags.append("/");
+            tags.append(tagName);
         }
         return tags.toString();
     }
