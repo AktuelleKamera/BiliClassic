@@ -1,0 +1,6 @@
+I:\Bilibili7项目\b\wp75\n\APIClass\Bin\Debug\APIClass.dll
+I:\Bilibili7项目\b\wp75\n\APIClass\Bin\Debug\APIClass.pdb
+I:\Bilibili7项目\b\wp75\n\APIClass\Bin\Debug\Coding4Fun.Phone.Controls.dll
+I:\Bilibili7项目\b\wp75\n\APIClass\obj\Debug\APIClass.csprojResolveAssemblyReference.cache
+I:\Bilibili7项目\b\wp75\n\APIClass\obj\Debug\APIClass.dll
+I:\Bilibili7项目\b\wp75\n\APIClass\obj\Debug\APIClass.pdb
