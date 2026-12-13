@@ -208,6 +208,11 @@
       <SubType>Designer</SubType>
       <Generator>MSBuild:Compile</Generator>
     </Page>
+    <Page Include="..\BiliClassic\SecPingLunPage.xaml">
+      <Link>SecPingLunPage.xaml</Link>
+      <SubType>Designer</SubType>
+      <Generator>MSBuild:Compile</Generator>
+    </Page>
   </ItemGroup>
   <ItemGroup>
     <None Include="Properties\AppManifest.xml" />
@@ -231,6 +236,18 @@
     </Content>
     <Content Include="..\BiliClassic\SplashScreenImage.jpg">
       <Link>SplashScreenImage.jpg</Link>
+    </Content>
+    <Content Include="..\BiliClassic\NormalBcg.png">
+      <Link>NormalBcg.png</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\BiliClassic\Background1.png">
+      <Link>Background1.png</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\BiliClassic\Background2.png">
+      <Link>Background2.png</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
     <Content Include="..\BiliClassic\Res\*.png"
              Exclude="..\BiliClassic\Res\qrcode_loading.png">
@@ -281,6 +298,21 @@
     </Content>
     <Content Include="..\BiliClassic\Res\Icon\localcover.png">
       <Link>Res\Icon\localcover.png</Link>
+    </Content>
+    <Content Include="..\BiliClassic\Res\Icon\back.png">
+      <Link>Res\Icon\back.png</Link>
+    </Content>
+    <Content Include="..\BiliClassic\Res\Icon\danmaku_open.png">
+      <Link>Res\Icon\danmaku_open.png</Link>
+    </Content>
+    <Content Include="..\BiliClassic\Res\Icon\danmaku_closed.png">
+      <Link>Res\Icon\danmaku_closed.png</Link>
+    </Content>
+    <Content Include="..\BiliClassic\Res\Icon\send_danmaku.png">
+      <Link>Res\Icon\send_danmaku.png</Link>
+    </Content>
+    <Content Include="..\BiliClassic\Res\Icon\save.png">
+      <Link>Res\Icon\save.png</Link>
     </Content>
     <Content Include="..\BiliClassic\Res\echo.wav">
       <Link>Res\echo.wav</Link>
