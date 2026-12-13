@@ -102,7 +102,7 @@ namespace BiliClassic
             LoadCiTieType(AppSettings.CiTieTypeValue);
             LoadBackgroundImage();
 #if WP81
-            NfcSyncCheck.IsChecked = AppSettings.NfcSyncEnabled;
+            NfcSyncCheckT.IsChecked = AppSettings.NfcSyncEnabled;
 #endif
             _loading = false;
         }

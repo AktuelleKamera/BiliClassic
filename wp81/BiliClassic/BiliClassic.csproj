@@ -11,7 +11,7 @@
     <AppDesignerFolder>Properties</AppDesignerFolder>
     <RootNamespace>BiliClassic</RootNamespace>
     <AssemblyName>BiliClassic</AssemblyName>
-    <TargetFrameworkVersion>v8.0</TargetFrameworkVersion>
+    <TargetFrameworkVersion>v8.1</TargetFrameworkVersion>
     <SilverlightVersion>
     </SilverlightVersion>
     <TargetFrameworkProfile>
@@ -39,7 +39,7 @@
     <DebugType>full</DebugType>
     <Optimize>false</Optimize>
     <OutputPath>Bin\Debug</OutputPath>
-    <DefineConstants>DEBUG;TRACE;SILVERLIGHT;WINDOWS_PHONE;WP8</DefineConstants>
+    <DefineConstants>DEBUG;TRACE;SILVERLIGHT;WINDOWS_PHONE;WP8;WP81</DefineConstants>
     <NoStdLib>true</NoStdLib>
     <NoConfig>true</NoConfig>
     <ErrorReport>prompt</ErrorReport>
@@ -49,7 +49,7 @@
     <DebugType>pdbonly</DebugType>
     <Optimize>true</Optimize>
     <OutputPath>Bin\Release</OutputPath>
-    <DefineConstants>TRACE;SILVERLIGHT;WINDOWS_PHONE;WP8</DefineConstants>
+    <DefineConstants>TRACE;SILVERLIGHT;WINDOWS_PHONE;WP8;WP81</DefineConstants>
     <NoStdLib>true</NoStdLib>
     <NoConfig>true</NoConfig>
     <ErrorReport>prompt</ErrorReport>
@@ -186,10 +186,17 @@
     <Content Include="Res\Icon\save.png" />
     <Resource Include="Res\Icon\send_danmaku.png" />
     <Resource Include="Res\toast.wav" />
+    <AppxManifest Include="Package.appxmanifest">
+      <SubType>Designer</SubType>
+    </AppxManifest>
     <Content Include="Res\Logo.scale-240.png" />
     <Content Include="Res\SmallLogo.scale-240.png" />
     <Content Include="Res\Square71x71Logo.scale-240.png" />
     <Content Include="Res\WideLogo.scale-240.png" />
+    <Content Include="Res\StoreLogo.scale-240.png" />
+    <Content Include="Res\SplashScreen.scale-100.png" />
+    <Content Include="Res\SplashScreen.scale-140.png" />
+    <Content Include="Res\SplashScreen.scale-240.png" />
     <Content Include="SplashScreenImage.jpg" />
     <!-- 应用栏用的图标，来自 Res\Icon -->
     <Resource Include="Res\Tile\bendi.png" />
@@ -250,10 +257,6 @@
       <Name>APIClass</Name>
     </ProjectReference>
   </ItemGroup>
-  <ItemGroup />
-  <Import Project="$(MSBuildExtensionsPath)\Microsoft\$(TargetFrameworkIdentifier)\$(TargetFrameworkVersion)\Microsoft.$(TargetFrameworkIdentifier).$(TargetFrameworkVersion).Overrides.targets" />
-  <Import Project="$(MSBuildExtensionsPath)\Microsoft\$(TargetFrameworkIdentifier)\$(TargetFrameworkVersion)\Microsoft.$(TargetFrameworkIdentifier).CSharp.targets" />
-  <ProjectExtensions />
   <ItemGroup>
     <Compile Include="..\..\shared\**\*.cs" Exclude="..\..\shared\Api\**\*.cs">
       <Link>%(RecursiveDir)%(Filename)%(Extension)</Link>
@@ -265,4 +268,7 @@
     </Page>
     <Page Include="LoginPage.xaml;MainPage.xaml;VideoDetailPage.xaml;FollowDynamicPage.xaml;AboutPage.xaml;ImageViewerPage.xaml"><SubType>Designer</SubType><Generator>MSBuild:Compile</Generator></Page>
   </ItemGroup>
+  <Import Project="$(MSBuildExtensionsPath)\Microsoft\$(TargetFrameworkIdentifier)\$(TargetFrameworkVersion)\Microsoft.$(TargetFrameworkIdentifier).$(TargetFrameworkVersion).Overrides.targets" />
+  <Import Project="$(MSBuildExtensionsPath)\Microsoft\$(TargetFrameworkIdentifier)\$(TargetFrameworkVersion)\Microsoft.$(TargetFrameworkIdentifier).CSharp.targets" />
+  <ProjectExtensions />
 </Project>

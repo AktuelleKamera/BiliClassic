@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.IO.IsolatedStorage;
 using System.Linq;
 using System.Net;
 using System.Windows;
@@ -105,29 +107,43 @@ namespace BiliClassic
 
         private void Application_Launching(object sender, LaunchingEventArgs e)
         {
-            //TiltEffect.TiltableItems.Add(typeof(WrapPanel));
-            TiltEffect.TiltableItems.Add(typeof(Border));//有点bug先暂时不加了
-
-            System.Threading.Thread.Sleep(SplashDelayMilliseconds);
-
-            ThemeHelper.AutoApply();
-            LoadSession();
-            StartNfcIfEnabled();
-            DeviceReport.ReportIfNeeded();
-            UpdateMessengeService();
-
-
-            var existingTask = ScheduledActionService.Find(TaskName) as PeriodicTask;
-            if (existingTask != null)
+            try
             {
+                //TiltEffect.TiltableItems.Add(typeof(WrapPanel));
+                TiltEffect.TiltableItems.Add(typeof(Border));//有点bug先暂时不加了
+
+                System.Threading.Thread.Sleep(SplashDelayMilliseconds);
+
+                ThemeHelper.AutoApply();
+                LoadSession();
+                StartNfcIfEnabled();
+                DeviceReport.ReportIfNeeded();
+                UpdateMessengeService();
+
+
+                var existingTask = ScheduledActionService.Find(TaskName) as PeriodicTask;
+                if (existingTask != null)
+                {
+                    try
+                    {
+                        ScheduledActionService.Remove(TaskName);
+                        System.Diagnostics.Debug.WriteLine("已移除");
+                    }
+                    catch (Exception ex)
+                    {
+                        System.Diagnostics.Debug.WriteLine("任务移除失败: " + ex.Message);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                LogCrash("Launching: " + ex);
                 try
                 {
-                    ScheduledActionService.Remove(TaskName);
-                    System.Diagnostics.Debug.WriteLine("已移除");
+                    MessageBox.Show(ex.ToString(), "启动崩溃", MessageBoxButton.OK);
                 }
-                catch (Exception ex)
+                catch (Exception)
                 {
-                    System.Diagnostics.Debug.WriteLine("任务移除失败: " + ex.Message);
                 }
             }
         }
@@ -264,9 +280,38 @@ namespace BiliClassic
 
         private void Application_UnhandledException(object sender, ApplicationUnhandledExceptionEventArgs e)
         {
+            string text = e.ExceptionObject == null ? "null" : e.ExceptionObject.ToString();
+            LogCrash(text);
+            try
+            {
+                MessageBox.Show(text, "崩溃信息", MessageBoxButton.OK);
+            }
+            catch (Exception)
+            {
+            }
+
             if (System.Diagnostics.Debugger.IsAttached)
             {
                 System.Diagnostics.Debugger.Break();
+            }
+        }
+
+        private static void LogCrash(string text)
+        {
+            try
+            {
+                using (IsolatedStorageFile store = IsolatedStorageFile.GetUserStoreForApplication())
+                {
+                    using (StreamWriter writer = new StreamWriter(store.OpenFile("crash.log", FileMode.Append)))
+                    {
+                        writer.WriteLine(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+                        writer.WriteLine(text);
+                        writer.WriteLine("----------");
+                    }
+                }
+            }
+            catch (Exception)
+            {
             }
         }
 

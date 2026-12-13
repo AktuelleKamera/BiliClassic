@@ -220,6 +220,16 @@
       <Name>APIClass</Name>
     </ProjectReference>
   </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\..\shared\**\*.cs" Exclude="..\..\shared\Api\**\*.cs">
+      <Link>%(RecursiveDir)%(Filename)%(Extension)</Link>
+    </Compile>
+    <Page Include="..\..\shared\**\*.xaml" Exclude="..\..\shared\App.xaml">
+      <Link>%(RecursiveDir)%(Filename)%(Extension)</Link>
+      <SubType>Designer</SubType>
+      <Generator>MSBuild:Compile</Generator>
+    </Page>
+  </ItemGroup>
   <Import Project="$(MSBuildExtensionsPath)\Microsoft\Silverlight for Phone\$(TargetFrameworkVersion)\Microsoft.Silverlight.$(TargetFrameworkProfile).Overrides.targets" />
   <Import Project="$(MSBuildExtensionsPath)\Microsoft\Silverlight for Phone\$(TargetFrameworkVersion)\Microsoft.Silverlight.CSharp.targets" />
   <!-- 必须在上面两个之后：覆盖 GetFrameworkPaths / 跳过清单校验 -->
@@ -232,14 +242,4 @@
   </Target>
   -->
   <ProjectExtensions />
-  <ItemGroup>
-    <Compile Include="..\..\shared\**\*.cs" Exclude="..\..\shared\Api\**\*.cs">
-      <Link>%(RecursiveDir)%(Filename)%(Extension)</Link>
-    </Compile>
-    <Page Include="..\..\shared\**\*.xaml" Exclude="..\..\shared\App.xaml">
-      <Link>%(RecursiveDir)%(Filename)%(Extension)</Link>
-      <SubType>Designer</SubType>
-      <Generator>MSBuild:Compile</Generator>
-    </Page>
-  </ItemGroup>
 </Project>

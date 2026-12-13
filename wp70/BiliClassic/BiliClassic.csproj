@@ -283,18 +283,6 @@
     <Content Include="AppResLib.dll" Condition="Exists('AppResLib.dll')" />
     <Content Include="AppResLib.dll.0804.mui" Condition="Exists('AppResLib.dll.0804.mui')" />
   </ItemGroup>
-  <Import Project="$(MSBuildExtensionsPath)\Microsoft\Silverlight for Phone\$(TargetFrameworkVersion)\Microsoft.Silverlight.$(TargetFrameworkProfile).Overrides.targets" />
-  <Import Project="$(MSBuildExtensionsPath)\Microsoft\Silverlight for Phone\$(TargetFrameworkVersion)\Microsoft.Silverlight.CSharp.targets" />
-  <!-- 必须在上面两个之后：覆盖 GetFrameworkPaths / 跳过清单校验 -->
-  <Import Project="Build\WP7Sdk.targets" />
-  <!-- To modify your build process, add your task inside one of the targets below and uncomment it. 
-       Other similar extension points exist, see Microsoft.Common.targets.
-  <Target Name="BeforeBuild">
-  </Target>
-  <Target Name="AfterBuild">
-  </Target>
-  -->
-  <ProjectExtensions />
   <ItemGroup>
     <Compile Include="..\..\shared\**\*.cs" Exclude="..\..\shared\LoginPage.xaml.cs;..\..\shared\AboutPage.xaml.cs;..\..\shared\SettingsPage.xaml.cs;..\..\shared\WelcomePage.xaml.cs">
       <Link>%(RecursiveDir)%(Filename)%(Extension)</Link>
@@ -307,4 +295,16 @@
     </Page>
     <Page Include="LoginPage.xaml;AboutPage.xaml;SettingsPage.xaml;WelcomePage.xaml"><SubType>Designer</SubType><Generator>MSBuild:Compile</Generator></Page>
   </ItemGroup>
+  <Import Project="$(MSBuildExtensionsPath)\Microsoft\Silverlight for Phone\$(TargetFrameworkVersion)\Microsoft.Silverlight.$(TargetFrameworkProfile).Overrides.targets" />
+  <Import Project="$(MSBuildExtensionsPath)\Microsoft\Silverlight for Phone\$(TargetFrameworkVersion)\Microsoft.Silverlight.CSharp.targets" />
+  <!-- 必须在上面两个之后：覆盖 GetFrameworkPaths / 跳过清单校验 -->
+  <Import Project="Build\WP7Sdk.targets" />
+  <!-- To modify your build process, add your task inside one of the targets below and uncomment it. 
+       Other similar extension points exist, see Microsoft.Common.targets.
+  <Target Name="BeforeBuild">
+  </Target>
+  <Target Name="AfterBuild">
+  </Target>
+  -->
+  <ProjectExtensions />
 </Project>

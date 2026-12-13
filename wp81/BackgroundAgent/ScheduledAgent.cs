@@ -42,12 +42,12 @@ namespace BackgroundAgent
         /// <remarks>
         /// 调用定期或资源密集型任务时调用此方法
         /// </remarks>
-        public APIClass.DynamicsMessegeTemp _temp = new APIClass.DynamicsMessegeTemp();
+        public BiliClassic.Api.DynamicsMessegeTemp _temp = new BiliClassic.Api.DynamicsMessegeTemp();
         protected override void OnInvoke(ScheduledTask task)
         {
             //TODO: 添加用于在后台执行任务的代码
 
-            APIClass.DynamicsMessegeUpdater.Update(false, _temp);
+            BiliClassic.Api.DynamicsMessegeUpdater.Update(false, _temp);
 
             NotifyComplete();
         }
