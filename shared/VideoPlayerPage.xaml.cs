@@ -177,6 +177,8 @@ namespace BiliClassic
 
         private double _resumeSeconds;
 
+        private bool _suspended;
+
         private void ClockTimer(object sender, EventArgs e)
         {
             TimeT.Text = DateTime.Now.ToString("HH:mm");
@@ -199,13 +201,14 @@ namespace BiliClassic
         {
             base.OnNavigatedTo(e);
             SystemTray.IsVisible = false;
+            _suspended = false;
 
             //System.Diagnostics.Debug.WriteLine("NNN" + app.Is_BackFromDeactivated);
 
             if (app.Is_BackFromDeactivated)
             {
-                //System.Diagnostics.Debug.WriteLine("TTT");
-                NavigationService.GoBack();
+                // 墓碑恢复时回退栈可能是空的，GoBack 会抛异常，把页面卡在半初始化
+                app.Is_BackFromDeactivated = false;
             }
             app.Is_PlayingVideo = true;
 
@@ -287,6 +290,44 @@ namespace BiliClassic
                 return;
             }
             _loaded = true;
+            BeginPlayback();
+        }
+
+        // 公告里的直链视频：不走接口，直接把地址丢给播放器
+        private void PlayDirect(string url)
+        {
+            _directMode = true;
+
+            string title;
+            if (NavigationContext.QueryString.TryGetValue("title", out title) && title.Length > 0)
+            {
+                TitleText.Text = title;
+            }
+
+            _loaded = true;
+            _candidates.Clear();
+            _allCandidates.Clear();
+            _allCandidates.Add(url);
+            _candidates.Add(url);
+            _candidateIndex = 0;
+            _platformIndex = 0;
+            _streamAttempts = 0;
+
+            ShowLoading("正在加载…");
+            TryNextCandidate();
+        }
+
+        private void BeginPlayback()
+        {
+            if (_directMode)
+            {
+                _candidateIndex = 0;
+                _platformIndex = 0;
+                _streamAttempts = 0;
+                ShowLoading("正在加载…");
+                TryNextCandidate();
+                return;
+            }
 
             if (OfflineMode)
             {
@@ -314,33 +355,47 @@ namespace BiliClassic
             FetchForPlatform();
         }
 
-        // 公告里的直链视频：不走接口，直接把地址丢给播放器
-        private void PlayDirect(string url)
+        // 从锁屏挂起回来后调用：把被停掉的播放重建起来
+        public void ResumeFromActivation()
         {
-            _directMode = true;
-
-            string title;
-            if (NavigationContext.QueryString.TryGetValue("title", out title) && title.Length > 0)
+            try
             {
-                TitleText.Text = title;
+                SystemTray.IsVisible = false;
+            }
+            catch (Exception)
+            {
             }
 
-            _loaded = true;
-            _candidates.Clear();
-            _allCandidates.Clear();
-            _allCandidates.Add(url);
-            _candidates.Add(url);
-            _candidateIndex = 0;
-            _platformIndex = 0;
-            _streamAttempts = 0;
+            if (!_suspended)
+            {
+                return;
+            }
+            _suspended = false;
 
-            ShowLoading("正在加载…");
-            TryNextCandidate();
+            if (!_loaded)
+            {
+                return;
+            }
+
+            try
+            {
+                if (_opened)
+                {
+                    _resumeSeconds = Player.Position.TotalSeconds;
+                }
+            }
+            catch (Exception)
+            {
+            }
+
+            _loaded = false;
+            ShowLoading("正在恢复播放…");
+            BeginPlayback();
         }
-
         protected override void OnNavigatedFrom(NavigationEventArgs e)
         {
             base.OnNavigatedFrom(e);
+            _suspended = true;
             /*
             if (!app.Is_BackFromDeactivated)
             {

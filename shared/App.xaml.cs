@@ -50,6 +50,24 @@ namespace BiliClassic
         
 
 
+        // 从锁屏/后台回来：藏状态栏，必要时把播放器重建起来
+        private void ResumeVideoIfNeeded()
+        {
+            try
+            {
+                VideoPlayerPage player = RootFrame == null ? null : RootFrame.Content as VideoPlayerPage;
+                if (player == null)
+                {
+                    return;
+                }
+                Microsoft.Phone.Shell.SystemTray.IsVisible = false;
+                player.ResumeFromActivation();
+            }
+            catch (Exception)
+            {
+            }
+        }
+
         private static void LoadSession()
         {
             BiliSession.Load();
@@ -145,6 +163,7 @@ namespace BiliClassic
             StartNfcIfEnabled();
             DeviceReport.ReportIfNeeded();
             UpdateMessengeService();
+            ResumeVideoIfNeeded();
 
 
             var existingTask = ScheduledActionService.Find(TaskName) as PeriodicTask;
