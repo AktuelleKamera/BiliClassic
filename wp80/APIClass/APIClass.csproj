@@ -78,59 +78,59 @@
     <Reference Include="Coding4Fun.Phone.Controls"><HintPath>Libs\Coding4Fun.Phone.Controls.dll</HintPath></Reference>
   </ItemGroup>
   <ItemGroup>
-    <Compile Include="AnnouncementService.cs" />
-    <Compile Include="AppSettings.cs" />
-    <Compile Include="AppSign.cs" />
-    <Compile Include="ArticleService.cs" />
-    <Compile Include="AvatarLoader.cs" />
-    <Compile Include="BangumiService.cs" />
-    <Compile Include="BiliId.cs" />
-    <Compile Include="BiliSession.cs" />
-    <Compile Include="CiTieAndToast.cs" />
-    <Compile Include="CommentService.cs" />
-    <Compile Include="CookieGenerator.cs" />
-    <Compile Include="CookieHelper.cs" />
-    <Compile Include="CoverLoader.cs" />
-    <Compile Include="DashMp4.cs" />
-    <Compile Include="DashSource.cs" />
-    <Compile Include="DeviceReport.cs" />
-    <Compile Include="DmImgParam.cs" />
-    <Compile Include="DynamicItem.cs" />
-    <Compile Include="DynamicService.cs" />
-    <Compile Include="DynamicsMessegeTemp.cs" />
-    <Compile Include="EchoHoleService.cs" />
-    <Compile Include="FavoriteService.cs" />
-    <Compile Include="HistoryService.cs" />
-    <Compile Include="Http.cs" />
-    <Compile Include="ImageLoader.cs" />
-    <Compile Include="InteractionService.cs" />
-    <Compile Include="Json.cs" />
-    <Compile Include="JsonText.cs" />
-    <Compile Include="LocalStore.cs" />
-    <Compile Include="LoginService.cs" />
-    <Compile Include="Md5Util.cs" />
-    <Compile Include="MediaCache.cs" />
-    <Compile Include="MineService.cs" />
-    <Compile Include="OfflineService.cs" />
-    <Compile Include="OfflineStore.cs" />
-    <Compile Include="PictureItem.cs" />
-    <Compile Include="PlayUrlService.cs" />
-    <Compile Include="PrivateMsgService.cs" />
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
     <Compile Include="Properties\AssemblyInfo.cs" />
-    <Compile Include="QrEncoder.cs" />
-    <Compile Include="RankingService.cs" />
-    <Compile Include="RecommendService.cs" />
-    <Compile Include="RelatedService.cs" />
-    <Compile Include="SearchService.cs" />
-    <Compile Include="SmsLoginService.cs" />
-    <Compile Include="TXT_File.cs" />
-    <Compile Include="UpdateService.cs" />
-    <Compile Include="UserItem.cs" />
-    <Compile Include="UserSpaceService.cs" />
-    <Compile Include="VideoDetailService.cs" />
-    <Compile Include="VideoItem.cs" />
-    <Compile Include="WatchLaterService.cs" />
-    <Compile Include="WbiSigner.cs" />
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    
   </ItemGroup>
   <Import Project="$(MSBuildExtensionsPath)\Microsoft\$(TargetFrameworkIdentifier)\$(TargetFrameworkVersion)\Microsoft.$(TargetFrameworkIdentifier).$(TargetFrameworkVersion).Overrides.targets" />
   <Import Project="$(MSBuildExtensionsPath)\Microsoft\$(TargetFrameworkIdentifier)\$(TargetFrameworkVersion)\Microsoft.$(TargetFrameworkIdentifier).CSharp.targets" />
@@ -142,4 +142,9 @@
   <Target Name="AfterBuild">
   </Target>
   -->
+  <ItemGroup>
+    <Compile Include="..\..\shared\Api\**\*.cs">
+      <Link>%(RecursiveDir)%(Filename)%(Extension)</Link>
+    </Compile>
+  </ItemGroup>
 </Project>
