@@ -5,7 +5,7 @@ import android.util.Log;
 import org.json.JSONObject;
 
 /**
- * 转码播放取地址工具：把原始视频地址交给 SCF 转成 240P H.264 Baseline，
+ * 转码播放取地址工具：把原始视频地址转成H.264 Baseline，
  *
  * 注意：转码是同步长耗时（几百秒），必须在后台线程调用。
  */
@@ -19,6 +19,13 @@ public class ConvertPlayUtil {
     private static final java.util.HashMap<String, String> sTokenCache =
             new java.util.HashMap<String, String>();
     private static boolean sTooLarge;
+
+    // 转码服务器探测：只保留 /health 可用的服务器，按响应耗时从快到慢排序。
+    // 结果缓存 5 分钟；某次转码全部失败时立即失效，下次重新探测。
+    private static final long SERVER_PROBE_TTL_MS = 5 * 60 * 1000L;
+    private static final Object sServerLock = new Object();
+    private static String[] sOrderedBases;
+    private static long sOrderedBasesAt;
 
     /** AUTH_MASKED 逐字符 XOR 0x5A，
         避免密钥明文直接出现在 dex 字符串里（其实根本没有任何用，因为这是GPLv3开源的，目前防护主要是在服务端，这只能防君子不防小人233） */
@@ -79,35 +86,128 @@ public class ConvertPlayUtil {
     }
 
     /**
-     * 调 SCF /transcode 转码，返回可播放的 http 地址；失败返回 null。
+     * 调 /transcode 转码，返回可播放的 http 地址；失败返回 null。
      * 第一次会先 /register 换每设备 token（缓存在 SharedPreferences）。
      * 必须在后台线程调用。
      */
     public static String fetchTranscodedUrl(String srcUrl, String name) {
         sTooLarge = false;
-        String primary = tv.biliclassic.SettingsActivity.getConvertPlayApiBase();
-        String fallback = tv.biliclassic.SettingsActivity.getConvertPlayApiBaseFallback();
-        String fallback2 = tv.biliclassic.SettingsActivity.getConvertPlayApiBaseFallback2();
-        java.util.ArrayList baseList = new java.util.ArrayList();
-        baseList.add(primary);
-        if (fallback != null && fallback.length() > 0 && baseList.indexOf(fallback) < 0) {
-            baseList.add(fallback);
-        }
-        if (fallback2 != null && fallback2.length() > 0 && baseList.indexOf(fallback2) < 0) {
-            baseList.add(fallback2);
-        }
-        String[] bases = (String[]) baseList.toArray(new String[0]);
-        // 优先新服务器；失败再回退旧服务器
+        String[] bases = orderedBases();
+        // 先试探测出来最快的可用服务器；失败再按顺序回退
         for (int i = 0; i < bases.length; i++) {
             String url = tryBase(bases[i], srcUrl);
             if (url != null) {
-                if (isHostResolvable(url)) return url;
+                if (isHostResolvable(url)) {
+                    Log.i(TAG, "using transcoder " + bases[i]);
+                    return url;
+                }
                 Log.e(TAG, "transcoded host unresolved: " + url);
             }
             // Դ��Ƶ���󣺻�������Ҳû�ã�ֱ�ӻ���ԭ����
             if (sTooLarge) return null;
         }
+        synchronized (sServerLock) {
+            sOrderedBasesAt = 0; // 下次调用重新探测
+        }
         return null;
+    }
+
+    private static String[] collectBases() {
+        String[] raw = new String[]{
+                tv.biliclassic.SettingsActivity.getConvertPlayApiBase(),
+                tv.biliclassic.SettingsActivity.getConvertPlayApiBaseFallback(),
+                tv.biliclassic.SettingsActivity.getConvertPlayApiBaseFallback2()};
+        java.util.ArrayList list = new java.util.ArrayList();
+        for (int i = 0; i < raw.length; i++) {
+            String base = raw[i];
+            if (base == null) continue;
+            base = base.trim();
+            while (base.endsWith("/")) base = base.substring(0, base.length() - 1);
+            if (base.length() == 0) continue;
+            if (!list.contains(base)) list.add(base);
+        }
+        return (String[]) list.toArray(new String[0]);
+    }
+
+    /** GET /health；200 且带 video-transcode 标记才算可用，outMs[0] 记录耗时。 */
+    private static boolean probeBase(String base, long[] outMs) {
+        java.net.HttpURLConnection conn = null;
+        long start = android.os.SystemClock.elapsedRealtime();
+        try {
+            java.net.URL u = new java.net.URL(base + "/health");
+            conn = (java.net.HttpURLConnection) u.openConnection();
+            conn.setRequestProperty("User-Agent", "BiliClassic");
+            conn.setUseCaches(false);
+            conn.setRequestProperty("Cache-Control", "no-cache");
+            conn.setConnectTimeout(1500);
+            conn.setReadTimeout(2500);
+            int code = conn.getResponseCode();
+            if (code != 200) {
+                Log.i(TAG, "probe " + base + " -> HTTP " + code);
+                return false;
+            }
+            java.io.InputStream is = conn.getInputStream();
+            java.io.BufferedReader reader = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(is, "UTF-8"));
+            StringBuilder body = new StringBuilder();
+            String line;
+            while ((line = reader.readLine()) != null) body.append(line);
+            reader.close();
+            JSONObject health = new JSONObject(body.toString());
+            boolean ok = health.optBoolean("ok", false)
+                    && "video-transcode".equals(health.optString("service"))
+                    && health.optBoolean("ffmpeg", false);
+            Log.i(TAG, "probe " + base + " -> " + (ok ? "ok" : "unexpected body"));
+            return ok;
+        } catch (Exception e) {
+            Log.i(TAG, "probe " + base + " -> " + e);
+            return false;
+        } finally {
+            outMs[0] = android.os.SystemClock.elapsedRealtime() - start;
+            try {
+                if (conn != null) conn.disconnect();
+            } catch (Throwable t) {
+            }
+        }
+    }
+
+    private static String[] orderedBases() {
+        synchronized (sServerLock) {
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (sOrderedBases != null && now - sOrderedBasesAt < SERVER_PROBE_TTL_MS)
+                return sOrderedBases;
+
+            String[] all = collectBases();
+            long[] ms = new long[all.length];
+            boolean[] ok = new boolean[all.length];
+            for (int i = 0; i < all.length; i++) {
+                long[] t = new long[1];
+                ok[i] = probeBase(all[i], t);
+                ms[i] = t[0];
+            }
+
+            java.util.ArrayList list = new java.util.ArrayList();
+            while (true) {
+                int best = -1;
+                for (int i = 0; i < all.length; i++) {
+                    if (!ok[i]) continue;
+                    if (best < 0 || ms[i] < ms[best]) best = i;
+                }
+                if (best < 0) break;
+                list.add(all[best]);
+                ok[best] = false;
+            }
+            if (list.size() == 0) {
+                // 探测全部失败（离线/超时）：退回原配置顺序，交给真实请求判断。
+                for (int i = 0; i < all.length; i++) list.add(all[i]);
+            }
+            sOrderedBases = (String[]) list.toArray(new String[0]);
+            sOrderedBasesAt = now;
+            StringBuilder log = new StringBuilder("transcoder order:");
+            for (int i = 0; i < sOrderedBases.length; i++) log.append(' ').append(sOrderedBases[i]);
+            Log.i(TAG, log.toString());
+            return sOrderedBases;
+        }
     }
 
     private static boolean isHostResolvable(String url) {
@@ -187,7 +287,7 @@ public class ConvertPlayUtil {
                 JSONObject res = new JSONObject(resp[1]);
                 String url = res.optString("url", "");
                 if (url.length() > 0) {
-                    // G1 等老设备无法校验 HTTPS 证书，COS 输出地址强制转成 http 才能在线流播
+                    // 老设备无法校验 HTTPS 证书，COS 输出地址强制转成 http 才能在线流播
                     if (url.startsWith("https://")) {
                         url = "http://" + url.substring("https://".length());
                     }
