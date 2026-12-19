@@ -424,7 +424,7 @@ namespace BiliClassic
         private void OpenWeb(string url)
         {
             WebBrowserTask task = new WebBrowserTask();
-#if WP8
+#if !WP70
             task.Uri = new Uri(url);
 #else
             task.URL = url;

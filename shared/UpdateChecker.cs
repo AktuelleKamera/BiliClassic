@@ -66,7 +66,7 @@ namespace BiliClassic
             }
 
             WebBrowserTask task = new WebBrowserTask();
-#if WP8
+#if !WP70
             task.Uri = new Uri(info.DownloadUrl);
 #else
             task.URL = info.DownloadUrl;

@@ -512,7 +512,7 @@ namespace BiliClassic
         private void button6_Click(object sender, RoutedEventArgs e)
         {
             WebBrowserTask task = new WebBrowserTask();
-#if WP8
+#if !WP70
             task.Uri = new Uri(UpdateUrl);
 #else
             task.URL = UpdateUrl;

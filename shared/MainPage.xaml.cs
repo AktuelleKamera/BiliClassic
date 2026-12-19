@@ -735,7 +735,7 @@ namespace BiliClassic
             }
 
             WebBrowserTask task = new WebBrowserTask();
-#if WP8
+#if !WP70
             task.Uri = new Uri(a.Url);
 #else
             task.URL = a.Url;
@@ -752,7 +752,7 @@ namespace BiliClassic
             }
 
             WebBrowserTask task = new WebBrowserTask();
-#if WP8
+#if !WP70
             task.Uri = new Uri(a.LinkUrl);
 #else
             task.URL = a.LinkUrl;
