@@ -1,4 +1,5 @@
 ﻿using System.Windows;
+using BiliClassic.Api;
 using Microsoft.Phone.Scheduler;
 
 namespace BackgroundAgent
@@ -42,12 +43,12 @@ namespace BackgroundAgent
         /// <remarks>
         /// 调用定期或资源密集型任务时调用此方法
         /// </remarks>
-        public APIClass.DynamicsMessegeTemp _temp = new APIClass.DynamicsMessegeTemp();
+        public DynamicsMessegeTemp _temp = new DynamicsMessegeTemp();
         protected override void OnInvoke(ScheduledTask task)
         {
             //TODO: 添加用于在后台执行任务的代码
 
-            APIClass.DynamicsMessegeUpdater.Update(false, _temp);
+            DynamicsMessegeUpdater.Update(false, _temp);
 
             NotifyComplete();
         }
