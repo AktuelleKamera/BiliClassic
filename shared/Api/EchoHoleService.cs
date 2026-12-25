@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Text.RegularExpressions;
 using System.IO;
 using System.Net;
 using System.Threading;
@@ -17,7 +16,7 @@ namespace BiliClassic.Api
 
     public static class EchoHoleService
     {
-        public const string Url = "http://www.biliclassic.cn/api/echo.json";
+        public const string Url = "http://oldpods.cn/biliclassic_echo.php?action=list&json=1";
         public const string Post_Url = "http://oldpods.cn/biliclassic_echo.php";
 
         private static readonly Random Rnd = new Random();
@@ -80,15 +79,41 @@ namespace BiliClassic.Api
         private static List<EchoItem> Parse(string body)
         {
             List<EchoItem> items = new List<EchoItem>();
-            MatchCollection objects = Regex.Matches(body, @"\{[^{}]*\}");
-            for (int i = 0; i < objects.Count; i++)
+            JsonValue root;
+            try
             {
-                string json = objects[i].Value;
+                root = JsonValue.Parse(body);
+            }
+            catch (Exception)
+            {
+                return items;
+            }
+            if (!root.IsArray)
+            {
+                return items;
+            }
+
+            for (int i = 0; i < root.Count; i++)
+            {
+                JsonValue json = root[i];
+                if (!json.IsObject)
+                {
+                    continue;
+                }
+
                 EchoItem item = new EchoItem();
-                item.Text = JsonText.ReadString(json, "text");
-                item.Author = JsonText.ReadString(json, "author");
-                item.Device = JsonText.ReadString(json, "device");
-                item.Time = JsonText.ReadString(json, "time");
+                item.Text = json["text"].AsString();
+                item.Author = json["author"].AsString();
+                item.Device = json["device"].AsString();
+                item.Time = json["time"].AsString();
+                if (item.Author.Length == 0)
+                {
+                    item.Author = "匿名";
+                }
+                if (item.Time.Length == 0)
+                {
+                    item.Time = "未知";
+                }
                 if (item.Text.Length > 0)
                 {
                     items.Add(item);
@@ -100,11 +125,13 @@ namespace BiliClassic.Api
 
         //下面是投稿回声洞的部分
         
-        public static string SendEchoHole(string context, string name, string device, string date)
+        public static string SendEchoHole(string type, string context, string name, string device, string date)
         {
             string res_html = "";
             string return_string = "";
-            string body = "content=" + HttpUtility.UrlEncode(context) + "&sign=" + HttpUtility.UrlEncode(name) + "&model=" + HttpUtility.UrlEncode(device) + "&date=" + HttpUtility.UrlEncode(date);
+            string body = "type=" + HttpUtility.UrlEncode(type)
+                + "&content=" + HttpUtility.UrlEncode(context) + "&sign=" + HttpUtility.UrlEncode(name)
+                + "&model=" + HttpUtility.UrlEncode(device) + "&date=" + HttpUtility.UrlEncode(date);
             try
             {
                 System.Diagnostics.Debug.WriteLine(111);

@@ -20,6 +20,8 @@ namespace BiliClassic
 {
     public partial class SendEcho : PhoneApplicationPage
     {
+        private string _postType = "echo";
+
         public SendEcho()
         {
             InitializeComponent();
@@ -38,40 +40,59 @@ namespace BiliClassic
             DateTextBox.Text = DateTime.Now.ToString("yyyy年M月d日");
         }
 
+        private int ContentLimit
+        {
+            get { return _postType == "feedback" ? 6000 : 300; }
+        }
+
+        private void PostType_Checked(object sender, RoutedEventArgs e)
+        {
+            RadioButton option = (RadioButton)sender;
+            _postType = (string)option.Tag;
+            if (ContextTextBox != null && ContentLimitText != null)
+            {
+                ContextTextBox.MaxLength = ContentLimit;
+                ContentLimitText.Text = "最多 " + ContentLimit + " 字";
+            }
+        }
+
         private void SendButton_Click(object sender, RoutedEventArgs e)
         {
             string context = ContextTextBox.Text;
+            if (context.Trim().Length == 0)
+            {
+                ShowPostResult("内容不能为空", "发布失败");
+                return;
+            }
+            if (context.Length > ContentLimit)
+            {
+                ShowPostResult("当前类型最多 " + ContentLimit + " 字", "发布失败");
+                return;
+            }
+
             string name = NameTextBox.Text;
             string device = PhoneNTextBox.Text;
             string date = DateTextBox.Text;
-            if (context != "")
+            string type = _postType;
+            SendButton.IsEnabled = false;
+            System.Threading.ThreadPool.QueueUserWorkItem((state) =>
             {
-                SendButton.IsEnabled = false;
-                System.Threading.ThreadPool.QueueUserWorkItem((state) =>
+                string response = EchoHoleService.SendEchoHole(type, context, name, device, date);
+                Deployment.Current.Dispatcher.BeginInvoke(() =>
                 {
-                    string respon = EchoHoleService.SendEchoHole(context, name, device, date);
-                    Deployment.Current.Dispatcher.BeginInvoke(() =>
-                    {
-                        if (respon.StartsWith("O"))
-                        {
-                            //MessageBox.Show(respon.Substring(1), "发布成功", MessageBoxButton.OK);
-                            C4FToast.Show(respon.Substring(1), "发布成功", delegate { });
-                        }
-                        else
-                        {
-                            //System.Diagnostics.Debug.WriteLine(respon.Substring(1));
-                            //MessageBox.Show(respon.Substring(1), "发布失败", MessageBoxButton.OK);
-                            C4FToast.Show(respon.Substring(1), "发布失败", delegate { });
-                        }
-                        SendButton.IsEnabled = true;
-                    });
+                    SendButton.IsEnabled = true;
+                    ShowPostResult(response.Substring(1), response.StartsWith("O") ? "发布成功" : "发布失败");
                 });
-            }
-            else
-            {
-                //MessageBox.Show("内容不能为空", "发布失败", MessageBoxButton.OK);
-                C4FToast.Show("内容不能为空", "发布失败", delegate { });
-            }
+            });
+        }
+
+        private static void ShowPostResult(string message, string title)
+        {
+#if WP70
+            MessageBox.Show(message, title, MessageBoxButton.OK);
+#else
+            C4FToast.Show(message, title, delegate { });
+#endif
         }
 
         
