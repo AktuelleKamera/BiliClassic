@@ -287,7 +287,18 @@
     <Compile Include="..\..\shared\**\*.cs" Exclude="..\..\shared\LoginPage.xaml.cs;..\..\shared\AboutPage.xaml.cs;..\..\shared\SettingsPage.xaml.cs;..\..\shared\WelcomePage.xaml.cs">
       <Link>%(RecursiveDir)%(Filename)%(Extension)</Link>
     </Compile>
-    <Compile Include="LoginPage.xaml.cs;AboutPage.xaml.cs;SettingsPage.xaml.cs;WelcomePage.xaml.cs"><Link>%(Filename)%(Extension)</Link></Compile>
+    <Compile Include="LoginPage.xaml.cs">
+      <DependentUpon>LoginPage.xaml</DependentUpon>
+    </Compile>
+    <Compile Include="AboutPage.xaml.cs">
+      <DependentUpon>AboutPage.xaml</DependentUpon>
+    </Compile>
+    <Compile Include="SettingsPage.xaml.cs">
+      <DependentUpon>SettingsPage.xaml</DependentUpon>
+    </Compile>
+    <Compile Include="WelcomePage.xaml.cs">
+      <DependentUpon>WelcomePage.xaml</DependentUpon>
+    </Compile>
     <Page Include="..\..\shared\**\*.xaml" Exclude="..\..\shared\App.xaml;..\..\shared\LoginPage.xaml;..\..\shared\AboutPage.xaml;..\..\shared\SettingsPage.xaml;..\..\shared\WelcomePage.xaml">
       <Link>%(RecursiveDir)%(Filename)%(Extension)</Link>
       <SubType>Designer</SubType>
