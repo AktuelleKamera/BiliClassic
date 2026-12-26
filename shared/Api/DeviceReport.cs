@@ -14,6 +14,7 @@ namespace BiliClassic.Api
     public static class DeviceReport
     {
         private const string ReportUrl = "http://status.awmc233.cn/device_report.php";
+        private const string AndroidReportUrl = "http://110.42.99.9:9000/device_report.php";
 
         private const string KeyLastReport = "device_report_last";
         private const string KeyInstallId = "device_report_install";
@@ -60,65 +61,78 @@ namespace BiliClassic.Api
                 return;
             }
 
-            SendTo(ReportUrl, key, body);
+            SendTo(ReportUrl, body, delegate(bool ok)
+            {
+                if (ok)
+                {
+                    MarkReported(true);
+                }
+                else
+                {
+                    SendTo(AndroidReportUrl, body, MarkReported);
+                }
+            });
         }
 
-        private static void SendTo(string url, string key, string body)
+        private static void MarkReported(bool ok)
         {
-            HttpWebRequest request;
+            if (ok)
+            {
+                LocalStore.Set(KeyLastReport, CurrentUnixMs().ToString());
+            }
+        }
+
+        private static void SendTo(string url, string body, Action<bool> onDone)
+        {
+            byte[] payload = Encoding.UTF8.GetBytes(body ?? "");
             try
             {
-                request = (HttpWebRequest)WebRequest.Create(new Uri(url));
+                HttpWebRequest request = (HttpWebRequest)WebRequest.Create(new Uri(url));
                 request.Method = "POST";
                 request.ContentType = "application/x-www-form-urlencoded; charset=utf-8";
                 request.UserAgent = Http.UserAgent;
                 request.AllowReadStreamBuffering = true;
+                request.BeginGetRequestStream(delegate(IAsyncResult ar)
+                {
+                    WriteReport(request, ar, payload, onDone);
+                }, null);
             }
             catch (Exception)
             {
-                return;
+                onDone(false);
             }
+        }
 
-            byte[] payload = Encoding.UTF8.GetBytes(body ?? "");
-
-            request.BeginGetRequestStream(delegate(IAsyncResult ar)
+        private static void WriteReport(HttpWebRequest request, IAsyncResult ar, byte[] payload,
+                                        Action<bool> onDone)
+        {
+            try
             {
-                try
+                using (Stream stream = request.EndGetRequestStream(ar))
                 {
-                    using (Stream stream = request.EndGetRequestStream(ar))
-                    {
-                        stream.Write(payload, 0, payload.Length);
-                    }
+                    stream.Write(payload, 0, payload.Length);
                 }
-                catch (Exception)
+                request.BeginGetResponse(delegate(IAsyncResult result)
                 {
-                    return;
-                }
-
-                request.BeginGetResponse(delegate(IAsyncResult ar2)
-                {
+                    bool ok = false;
                     try
                     {
-                        HttpWebResponse response = (HttpWebResponse)request.EndGetResponse(ar2);
-                        int code = (int)response.StatusCode;
-                        try
+                        using (HttpWebResponse response = (HttpWebResponse)request.EndGetResponse(result))
                         {
-                            response.Close();
-                        }
-                        catch (Exception)
-                        {
-                        }
-
-                        if (code >= 200 && code < 300)
-                        {
-                            LocalStore.Set(KeyLastReport, CurrentUnixMs().ToString());
+                            int code = (int)response.StatusCode;
+                            ok = code >= 200 && code < 300;
                         }
                     }
                     catch (Exception)
                     {
                     }
+                    onDone(ok);
                 }, null);
-            }, null);
+            }
+            catch (Exception)
+            {
+                onDone(false);
+            }
         }
 
         private static string BuildBody(string key)
