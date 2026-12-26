@@ -248,11 +248,24 @@ namespace BiliClassic.Api
                 return;
             }
 
-            string url = ApiRoot + "/x/v3/fav/folder/created/list-all?up_mid=" + mid + "&type=0";
+            FetchFavoriteFolderPage(mid, 1, new List<FavFolder>(), onDone);
+        }
+
+        private static void FetchFavoriteFolderPage(long mid, int page,
+                                                    List<FavFolder> folders,
+                                                    Action<List<FavFolder>, string> onDone)
+        {
+            if (page > 100)
+            {
+                onDone(null, "收藏夹分页超过限制");
+                return;
+            }
+
+            string url = ApiRoot + "/x/v3/fav/folder/created/list?up_mid=" + mid
+                + "&pn=" + page + "&ps=50";
 
             Http.GetText(url, Http.Referer, delegate(HttpResult http)
             {
-                List<FavFolder> folders = new List<FavFolder>();
                 if (http == null || string.IsNullOrEmpty(http.Body))
                 {
                     onDone(null, string.IsNullOrEmpty(http.Error) ? "没有返回内容" : http.Error);
@@ -266,114 +279,75 @@ namespace BiliClassic.Api
                     return;
                 }
 
-                foreach (Match m in Regex.Matches(http.Body, @"""media_count"":\s*(\d+)"))
-                {
-                    int start = m.Index - 600;
-                    if (start < 0)
-                    {
-                        start = 0;
-                    }
-                    string before = http.Body.Substring(start, m.Index - start);
-
-                    FavFolder folder = new FavFolder();
-                    folder.Count = (int)ParseLong(m.Groups[1].Value);
-                    folder.Title = JsonText.Unescape(LastString(before, "title"));
-                    folder.Fid = LastNumber(before, "fid");
-                    if (folder.Fid == 0)
-                    {
-                        folder.Fid = LastNumber(before, "id");
-                    }
-
-                    int attr = (int)LastNumber(before, "attr");
-                    folder.IsPrivate = (attr & 1) != 0;
-
-                    if (folder.Title.Length == 0)
-                    {
-                        folder.Title = "未命名收藏夹";
-                    }
-                    folders.Add(folder);
-                }
-
-                if (!withCovers)
+                List<FavFolder> current = ParseFavoriteFolderPage(http.Body);
+                if (current.Count == 0)
                 {
                     onDone(folders, "");
                     return;
                 }
 
-                FillFolderCovers(mid, folders, delegate
+                folders.AddRange(current);
+
+                bool hasMore = ReadBoolean(http.Body, "has_more");
+                if (!hasMore)
                 {
                     onDone(folders, "");
-                });
-            });
-        }
-
-        private static void FillFolderCovers(long mid, List<FavFolder> folders, Action onDone)
-        {
-            FillMissingCovers(mid, folders, 0, onDone);
-        }
-
-        private static void FillMissingCovers(long mid, List<FavFolder> folders, int index,
-                                              Action onDone)
-        {
-            if (index >= folders.Count)
-            {
-                onDone();
-                return;
-            }
-
-            FavFolder folder = folders[index];
-            if (folder.Cover.Length > 0 || folder.Fid <= 0)
-            {
-                FillMissingCovers(mid, folders, index + 1, onDone);
-                return;
-            }
-
-            string url = ApiRoot + "/x/space/fav/arc?vmid=" + mid
-                + "&ps=1&fid=" + folder.Fid + "&tid=0&keyword=&pn=1&order=fav_time";
-
-            Http.GetText(url, Http.Referer, delegate(HttpResult http)
-            {
-                string cover = "";
-                if (http != null && !string.IsNullOrEmpty(http.Body)
-                    && DescribeCode(http.Body) == null)
-                {
-                    cover = FirstPic(http.Body);
-                }
-
-                if (cover.Length > 0)
-                {
-                    folder.Cover = Normalize(cover);
-                    FillMissingCovers(mid, folders, index + 1, onDone);
                     return;
                 }
 
-                string alt = ApiRoot + "/x/v3/fav/resource/list?media_id=" + folder.Fid
-                    + "&pn=1&ps=1&keyword=&order=mtime&type=0&tid=0&platform=web";
-
-                Http.GetText(alt, Http.Referer, delegate(HttpResult second)
-                {
-                    if (second != null && !string.IsNullOrEmpty(second.Body))
-                    {
-                        string pic = FirstPic(second.Body);
-                        if (pic.Length > 0)
-                        {
-                            folder.Cover = Normalize(pic);
-                        }
-                    }
-                    FillMissingCovers(mid, folders, index + 1, onDone);
-                });
+                FetchFavoriteFolderPage(mid, page + 1, folders, onDone);
             });
         }
 
-        private static string FirstPic(string body)
+        private static List<FavFolder> ParseFavoriteFolderPage(string body)
         {
-            Match pic = Regex.Match(body, @"""pic"":\s*""([^""]+)""");
-            if (pic.Success)
+            List<FavFolder> folders = new List<FavFolder>();
+            MatchCollection ids = Regex.Matches(body, @"""id"":\s*(\d+)");
+
+            for (int i = 0; i < ids.Count; i++)
             {
-                return JsonText.Unescape(pic.Groups[1].Value);
+                int start = ids[i].Index;
+                int end = i + 1 < ids.Count ? ids[i + 1].Index : body.Length;
+                string item = body.Substring(start, end - start);
+
+                long id = ParseLong(ids[i].Groups[1].Value);
+                if (id <= 0)
+                {
+                    continue;
+                }
+
+                FavFolder folder = new FavFolder();
+                folder.Fid = ReadNumber(item, "fid");
+                if (folder.Fid <= 0)
+                {
+                    folder.Fid = id / 100;
+                }
+
+                folder.Title = JsonText.Unescape(JsonText.ReadString(item, "title"));
+                if (folder.Title.Length == 0)
+                {
+                    folder.Title = "未命名收藏夹";
+                }
+                folder.Count = (int)ReadNumber(item, "media_count");
+                int attr = (int)ReadNumber(item, "attr");
+                folder.IsPrivate = (attr & 1) != 0;
+                folder.Cover = Normalize(JsonText.ReadString(item, "cover"));
+                if (folder.Cover.Length == 0)
+                {
+                    folder.Cover = Normalize(JsonText.ReadString(item, "cover_url"));
+                }
+
+                folders.Add(folder);
             }
-            Match cover = Regex.Match(body, @"""cover"":\s*""([^""]+)""");
-            return cover.Success ? JsonText.Unescape(cover.Groups[1].Value) : "";
+
+            return folders;
+        }
+
+        private static bool ReadBoolean(string json, string field)
+        {
+            Match match = Regex.Match(json, @"""" + field + @""":\s*(true|false)",
+                RegexOptions.IgnoreCase);
+            return match.Success && match.Groups[1].Value.ToLowerInvariant() == "true";
         }
 
         public static void FetchFolderVideos(long mid, long fid, int page,
