@@ -18,12 +18,12 @@
 
 ## 当前版本
 
-**0.5.0 (Arrow)**
+**0.5.0 (Zeal)**
 
 ## 技术路线
 
-- 基于 Silverlight 4 开发
-- 使用 Visual Studio 2010/Visual Studio 2015 构建
+- 基于Silverlight 4开发
+- 使用Visual Studio 2010/Visual Studio 2015构建
 
 ## 本项目是如何出现的？
 
@@ -35,15 +35,15 @@
 
 | 分支 | 说明 |
 |------|------|
-| `wp` | Windows Phone 版开发主线 |
+| `wp` | Windows Phone版开发主线 |
 
 项目里面有一个BiliClassic.WP8文件夹，就是给WP8.1+专门适配的版本（
 
 ## 致谢
 
 - Github —— 让我可以传上来。
-- Visual Studio 2010/2015 —— 去死吧，Gradle！不得不说这是真图形化（）
-- 所有还在折腾 Windows Phone 的玩家们……
+- Visual Studio 2010/2015 —— 去死吧，Android Studio！不得不说这是真图形化（）
+- 所有还在折腾Windows Phone的玩家们……
 
 ## 许可证
 
