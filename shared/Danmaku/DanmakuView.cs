@@ -33,6 +33,7 @@ namespace BiliClassic.Danmaku
         private readonly Canvas _canvas;
         private readonly DanmakuContext _context;
         private readonly List<DanmakuItem> _items = new List<DanmakuItem>();
+        private readonly Dictionary<long, bool> _seenIds = new Dictionary<long, bool>();
         private readonly List<Live> _live = new List<Live>();
 
         private double[] _lineFreeAtMs = new double[0];
@@ -80,14 +81,17 @@ namespace BiliClassic.Danmaku
             get { return _items.Count; }
         }
 
-        public void Load(List<DanmakuItem> items)
+        public void AppendBatch(List<DanmakuItem> items)
         {
-            _items.Clear();
-            if (items != null)
+            bool firstBatch = _items.Count == 0;
+            for (int i = 0; i < items.Count; i++)
             {
-                _items.AddRange(items);
+                Add(items[i]);
             }
-            Clear();
+            if (firstBatch)
+            {
+                _cursor = FirstIndexAtOrAfter(Math.Max(0, SafePosition() - LateToleranceMs));
+            }
         }
         public void Add(DanmakuItem item)
         {
@@ -96,7 +100,19 @@ namespace BiliClassic.Danmaku
                 return;
             }
 
-            int index = FirstIndexAtOrAfter(item.TimeMs);
+            if (item.Dmid > 0)
+            {
+                if (_seenIds.ContainsKey(item.Dmid))
+                {
+                    return;
+                }
+                _seenIds.Add(item.Dmid, true);
+            }
+            int index = _items.Count;
+            if (index > 0 && _items[index - 1].TimeMs > item.TimeMs)
+            {
+                index = FirstIndexAtOrAfter(item.TimeMs);
+            }
             _items.Insert(index, item);
 
             if (index < _cursor)

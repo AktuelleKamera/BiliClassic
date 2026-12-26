@@ -46,18 +46,80 @@ namespace BiliClassic.Danmaku
             }
 
             int offset = 0;
-            if (data.Length > 2 && data[0] == 0x1F && data[1] == 0x8B)
+            int end = data.Length;
+            if (IsGzip(data))
             {
-                offset = 10;
+                offset = GzipPayloadOffset(data);
+                end -= 8;
             }
-            else if (data.Length > 2 && data[0] == 0x78
-                && ((data[0] << 8) | data[1]) % 31 == 0)
+            else if (IsZlib(data))
             {
+                if ((data[1] & 0x20) != 0)
+                {
+                    throw new ArgumentException("不支持预置字典");
+                }
                 offset = 2;
+                end -= 4;
             }
 
-            Worker worker = new Worker(data, offset, data.Length - offset);
+            if (offset >= end)
+            {
+                throw new ArgumentException("压缩数据不完整");
+            }
+            Worker worker = new Worker(data, offset, end - offset);
             return worker.Run();
+        }
+
+        public static bool IsWrapped(byte[] data)
+        {
+            return data != null && (IsGzip(data) || IsZlib(data));
+        }
+
+        private static bool IsGzip(byte[] data)
+        {
+            return data.Length >= 2 && data[0] == 0x1F && data[1] == 0x8B;
+        }
+
+        private static bool IsZlib(byte[] data)
+        {
+            return data.Length >= 2 && data[0] == 0x78
+                && ((data[0] << 8) | data[1]) % 31 == 0;
+        }
+
+        private static int GzipPayloadOffset(byte[] data)
+        {
+            int end = data.Length - 8;
+            if (end <= 10 || data[2] != 8 || (data[3] & 0xE0) != 0)
+            {
+                throw new ArgumentException("gzip文件头无效");
+            }
+            int offset = 10;
+            int flags = data[3];
+            if ((flags & 4) != 0)
+            {
+                if (offset + 2 > end)
+                {
+                    throw new ArgumentException("gzip扩展字段不完整");
+                }
+                offset += 2 + (data[offset] | (data[offset + 1] << 8));
+            }
+            if ((flags & 8) != 0)
+            {
+                offset = SkipGzipString(data, offset, end);
+            }
+            if ((flags & 16) != 0)
+            {
+                offset = SkipGzipString(data, offset, end);
+            }
+            return offset + ((flags & 2) != 0 ? 2 : 0);
+        }
+
+        private static int SkipGzipString(byte[] data, int offset, int end)
+        {
+            while (offset < end && data[offset++] != 0)
+            {
+            }
+            return offset;
         }
 
         private sealed class Huffman

@@ -1804,15 +1804,37 @@ namespace BiliClassic
             }
             _danmakuRequested = true;
 
-            DanmakuLoader.Fetch(_cid, delegate(List<DanmakuItem> items, string error)
+            string fileName = _mediaFileName;
+            if (!string.IsNullOrEmpty(fileName) && MediaCache.HasDanmaku(fileName))
             {
-                Dispatcher.BeginInvoke(new Action(delegate
+                System.Threading.ThreadPool.QueueUserWorkItem(delegate
                 {
-                    if (items != null && string.IsNullOrEmpty(error))
+                    List<DanmakuItem> cached = DanmakuCache.Read(fileName);
+                    if (cached != null)
                     {
-                        _danmaku.Load(items);
+                        Dispatcher.BeginInvoke(new Action(delegate { _danmaku.AppendBatch(cached); }));
                     }
-                }));
+                    else
+                    {
+                        FetchDanmakuOnline();
+                    }
+                });
+                return;
+            }
+            FetchDanmakuOnline();
+        }
+
+        private void FetchDanmakuOnline()
+        {
+            DanmakuLoader.Fetch(_aid, _cid, delegate(List<DanmakuItem> items)
+            {
+                Dispatcher.BeginInvoke(new Action(delegate { _danmaku.AppendBatch(items); }));
+            }, delegate(string error)
+            {
+                if (!string.IsNullOrEmpty(error))
+                {
+                    Dispatcher.BeginInvoke(new Action(delegate { _danmakuRequested = false; }));
+                }
             });
         }
 

@@ -68,7 +68,7 @@ namespace BiliClassic.Danmaku
             }
             if (parts.Length > 7)
             {
-                item.Dmid = (long)ParseNumber(parts[7]);
+                long.TryParse(parts[7], NumberStyles.Integer, CultureInfo.InvariantCulture, out item.Dmid);
             }
 
             if (!item.Mode.IsSupported())

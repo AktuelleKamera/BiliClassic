@@ -10,7 +10,11 @@ namespace BiliClassic.Danmaku
 
         public int MaxLines = 8;
 
+#if WP8
+        public int MaxConcurrent = 96;
+#else
         public int MaxConcurrent = 24;
+#endif
 
         public int ScrollDurationMs = 7000;
 

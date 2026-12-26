@@ -4,6 +4,7 @@ using System.IO;
 using System.Net;
 using System.Text;
 using System.Threading;
+using BiliClassic.Danmaku;
 
 namespace BiliClassic.Api
 {
@@ -37,6 +38,7 @@ namespace BiliClassic.Api
             new Dictionary<string, string>();
 
         private static readonly object HeaderLock = new object();
+        private const int MaxTextResponseBytes = 8 * 1024 * 1024;
 
         public static void GetText(string url, string referer, Action<HttpResult> onDone)
         {
@@ -46,10 +48,15 @@ namespace BiliClassic.Api
         public static void GetText(string url, string referer, string origin,
                                    Action<HttpResult> onDone)
         {
-            GetText(url, referer, origin, onDone, 2);
+            GetText(url, referer, origin, true, onDone, 2);
         }
 
-        private static void GetText(string url, string referer, string origin,
+        public static void GetTextStreaming(string url, string referer, Action<HttpResult> onDone)
+        {
+            GetText(url, referer, Origin, false, onDone, 2);
+        }
+
+        private static void GetText(string url, string referer, string origin, bool bufferResponse,
                                     Action<HttpResult> onDone, int attemptsLeft)
         {
             if (url != null && url.StartsWith("//"))
@@ -68,9 +75,9 @@ namespace BiliClassic.Api
             {
                 request = (HttpWebRequest)WebRequest.Create(CreateUri(url));
                 request.Method = "GET";
-                request.AllowReadStreamBuffering = true;
+                request.AllowReadStreamBuffering = bufferResponse;
                 request.UserAgent = UserAgent;
-                ApplyCommonHeaders(request, referer);
+                ApplyCommonHeaders(request, referer, origin);
             }
             catch (Exception ex)
             {
@@ -85,18 +92,14 @@ namespace BiliClassic.Api
             request.BeginGetResponse(delegate(IAsyncResult ar)
             {
                 HttpResult result = new HttpResult();
+                HttpWebResponse response = null;
+                string stage = "接收响应";
                 try
                 {
-                    HttpWebResponse response = (HttpWebResponse)captured.EndGetResponse(ar);
-                    using (Stream stream = response.GetResponseStream())
-                    {
-                        using (StreamReader reader = new StreamReader(stream, Encoding.UTF8))
-                        {
-                            result.Body = reader.ReadToEnd();
-                        }
-                    }
+                    response = (HttpWebResponse)captured.EndGetResponse(ar);
+                    stage = "读取正文";
+                    result.Body = ReadTextBody(response);
                     result.SetCookie = ReadSetCookie(response);
-                    response.Close();
                 }
                 catch (WebException wex)
                 {
@@ -108,12 +111,19 @@ namespace BiliClassic.Api
                 }
                 catch (Exception ex)
                 {
-                    result.Error = "读取响应失败: " + ex.Message;
+                    result.Error = "读取响应失败（" + stage + "，" + ex.GetType().Name
+                        + ErrorCode(ex) + "）"
+                        + (string.IsNullOrEmpty(ex.Message) || ex.Message.Trim().Length == 0
+                            ? "" : "：" + ex.Message.Trim());
+                }
+                finally
+                {
+                    CloseResponse(response);
                 }
 
                 if (!result.Ok && attemptsLeft > 1)
                 {
-                    GetText(retryUrl, retryReferer, origin, onDone, attemptsLeft - 1);
+                    GetText(retryUrl, retryReferer, origin, bufferResponse, onDone, attemptsLeft - 1);
                     return;
                 }
 
@@ -248,27 +258,90 @@ namespace BiliClassic.Api
 
         private static string ReadWebExceptionBody(WebException wex)
         {
+            WebResponse response = wex.Response;
             try
             {
-                if (wex.Response == null)
-                {
-                    return "";
-                }
-                using (Stream stream = wex.Response.GetResponseStream())
-                {
-                    using (StreamReader reader = new StreamReader(stream, Encoding.UTF8))
-                    {
-                        return reader.ReadToEnd();
-                    }
-                }
+                return response == null ? "" : ReadTextBody(response);
             }
             catch (Exception)
             {
                 return "";
             }
+            finally
+            {
+                CloseResponse(response);
+            }
+        }
+
+        private static string ErrorCode(Exception ex)
+        {
+            try
+            {
+                var property = typeof(Exception).GetProperty("HResult");
+                if (property != null)
+                {
+                    return " 0x" + ((int)property.GetValue(ex, null)).ToString("X8");
+                }
+            }
+            catch (Exception)
+            {
+            }
+            return "";
+        }
+
+        private static void CloseResponse(WebResponse response)
+        {
+            if (response == null)
+            {
+                return;
+            }
+            try
+            {
+                response.Close();
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine("关闭响应失败：" + ex.GetType().Name);
+            }
         }
 
         public static void GetBytes(string url, string referer, Action<byte[], string> onDone)
+        {
+            GetBytes(url, referer, int.MaxValue, onDone);
+        }
+
+        private static string ReadTextBody(WebResponse response)
+        {
+            using (Stream stream = response.GetResponseStream())
+            using (MemoryStream buffer = new MemoryStream())
+            {
+                if (stream == null)
+                {
+                    return "";
+                }
+                byte[] chunk = new byte[8192];
+                int read;
+                while ((read = stream.Read(chunk, 0, chunk.Length)) > 0)
+                {
+                    if (buffer.Length + read > MaxTextResponseBytes)
+                    {
+                        throw new IOException("响应内容过大");
+                    }
+                    buffer.Write(chunk, 0, read);
+                }
+                byte[] data = buffer.ToArray();
+                if (Inflate.IsWrapped(data))
+                {
+                    data = Inflate.Decompress(data);
+                }
+                using (StreamReader reader = new StreamReader(new MemoryStream(data), Encoding.UTF8))
+                {
+                    return reader.ReadToEnd();
+                }
+            }
+        }
+
+        public static void GetBytes(string url, string referer, int maxBytes, Action<byte[], string> onDone)
         {
             if (url != null && url.StartsWith("//"))
             {
@@ -298,31 +371,38 @@ namespace BiliClassic.Api
 
             request.BeginGetResponse(delegate(IAsyncResult ar)
             {
+                byte[] data;
                 try
                 {
-                    HttpWebResponse response = (HttpWebResponse)request.EndGetResponse(ar);
+                    using (HttpWebResponse response = (HttpWebResponse)request.EndGetResponse(ar))
                     using (Stream stream = response.GetResponseStream())
+                    using (MemoryStream buffer = new MemoryStream())
                     {
-                        MemoryStream buffer = new MemoryStream();
                         byte[] chunk = new byte[8192];
                         int read = stream.Read(chunk, 0, chunk.Length);
                         while (read > 0)
                         {
+                            if (buffer.Length + read > maxBytes)
+                            {
+                                throw new IOException("响应内容过大");
+                            }
                             buffer.Write(chunk, 0, read);
                             read = stream.Read(chunk, 0, chunk.Length);
                         }
-                        response.Close();
-                        onDone(buffer.ToArray(), "");
+                        data = buffer.ToArray();
                     }
                 }
                 catch (WebException wex)
                 {
                     onDone(null, "HTTP 失败 [" + wex.Status + "]: " + wex.Message);
+                    return;
                 }
                 catch (Exception ex)
                 {
                     onDone(null, "读取失败: " + ex.Message);
+                    return;
                 }
+                onDone(data, "");
             }, null);
         }
 

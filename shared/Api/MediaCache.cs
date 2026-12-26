@@ -22,6 +22,8 @@ namespace BiliClassic.Api
     public static class MediaCache
     {
         private const string Prefix = "media_";
+        private const string DanmakuSuffix = ".dm";
+        private static readonly object CacheGate = new object();
 
         private const int BufferSize = 16384;
 
@@ -126,11 +128,19 @@ namespace BiliClassic.Api
 
         public static long Clear()
         {
+            lock (CacheGate)
+            {
+                return ClearFiles(Prefix + "*.mp4") + ClearFiles(Prefix + "*.mp4" + DanmakuSuffix);
+            }
+        }
+
+        private static long ClearFiles(string pattern)
+        {
             long freed = 0;
             try
             {
                 IsolatedStorageFile store = IsolatedStorageFile.GetUserStoreForApplication();
-                string[] files = store.GetFileNames(Prefix + "*.mp4");
+                string[] files = store.GetFileNames(pattern);
                 for (int i = 0; i < files.Length; i++)
                 {
                     try
@@ -154,6 +164,79 @@ namespace BiliClassic.Api
         }
 
         public static void Delete(string fileName)
+        {
+            lock (CacheGate)
+            {
+                DeleteFile(fileName);
+                DeleteFile(fileName + DanmakuSuffix);
+            }
+        }
+
+        public static bool HasDanmaku(string fileName)
+        {
+            CachedMedia cached = Existing(fileName + DanmakuSuffix);
+            return cached != null && cached.Size > 0;
+        }
+
+        public static T ReadDanmaku<T>(string fileName, Func<Stream, T> read) where T : class
+        {
+            lock (CacheGate)
+            {
+                try
+                {
+                    using (IsolatedStorageFile store = IsolatedStorageFile.GetUserStoreForApplication())
+                    {
+                        string path = fileName + DanmakuSuffix;
+                        if (store.FileExists(fileName) && store.FileExists(path))
+                        {
+                            using (Stream stream = store.OpenFile(path, FileMode.Open, FileAccess.Read))
+                            {
+                                return read(stream);
+                            }
+                        }
+                    }
+                }
+                catch (Exception)
+                {
+                    DeleteFile(fileName + DanmakuSuffix);
+                }
+                return null;
+            }
+        }
+
+        public static bool SaveDanmaku(string fileName, Action<Stream> write)
+        {
+            lock (CacheGate)
+            {
+                string path = fileName + DanmakuSuffix;
+                try
+                {
+                    using (IsolatedStorageFile store = IsolatedStorageFile.GetUserStoreForApplication())
+                    {
+                        if (!store.FileExists(fileName))
+                        {
+                            return false;
+                        }
+                        if (store.FileExists(path))
+                        {
+                            return true;
+                        }
+                        using (Stream stream = store.OpenFile(path, FileMode.Create, FileAccess.Write))
+                        {
+                            write(stream);
+                        }
+                    }
+                    return true;
+                }
+                catch (Exception)
+                {
+                    DeleteFile(path);
+                    return false;
+                }
+            }
+        }
+
+        private static void DeleteFile(string fileName)
         {
             try
             {

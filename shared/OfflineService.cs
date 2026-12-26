@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using BiliClassic.Danmaku;
 
 namespace BiliClassic.Api
 {
@@ -29,7 +30,7 @@ namespace BiliClassic.Api
                 if (existing != null && existing.Size > 0)
                 {
                     SaveEntry(detail, part, fileName, existing.Size);
-                    SafeDone(onDone, true, "这个分P已经在本地了");
+                    CacheDanmaku(detail, part, fileName, existing.Size, onDone);
                     return;
                 }
 
@@ -56,7 +57,7 @@ namespace BiliClassic.Api
                                 }
 
                                 SaveEntry(detail, part, fileName, media.Size);
-                                SafeDone(onDone, true, "缓存完成 " + MediaCache.FormatSize(media.Size));
+                                CacheDanmaku(detail, part, fileName, media.Size, onDone);
                             }
                             catch (Exception ex)
                             {
@@ -74,6 +75,16 @@ namespace BiliClassic.Api
             {
                 SafeDone(onDone, false, "缓存出错: " + ex.Message);
             }
+        }
+
+        private static void CacheDanmaku(VideoDetail detail, VideoPart part, string fileName, long size,
+                                         Action<bool, string> onDone)
+        {
+            DanmakuCache.Download(detail.Aid, part.Cid, fileName, delegate(bool saved)
+            {
+                SafeDone(onDone, true, "视频已缓存 " + MediaCache.FormatSize(size)
+                    + (saved ? "，弹幕已缓存" : "，弹幕缓存失败"));
+            });
         }
 
         private static void SafeDone(Action<bool, string> onDone, bool ok, string message)
@@ -99,10 +110,10 @@ namespace BiliClassic.Api
                 onDone(false, "缺少分P信息");
                 return;
             }
-            CacheParts(detail, 0, onProgress, onDone);
+            CacheParts(detail, 0, 0, onProgress, onDone);
         }
 
-        private static void CacheParts(VideoDetail detail, int index,
+        private static void CacheParts(VideoDetail detail, int index, int missingDanmaku,
                                        Action<VideoPart, long, long> onProgress,
                                        Action<bool, string> onDone)
         {
@@ -110,7 +121,8 @@ namespace BiliClassic.Api
             {
                 if (index >= detail.Parts.Count)
                 {
-                    SafeDone(onDone, true, "缓存完成");
+                    SafeDone(onDone, true, missingDanmaku == 0 ? "视频和弹幕缓存完成"
+                        : "视频缓存完成，" + missingDanmaku + "个分P的弹幕缓存失败");
                     return;
                 }
 
@@ -127,63 +139,21 @@ namespace BiliClassic.Api
                 string id = IdFor(detail);
                 string fileName = MediaCache.FileNameFor(id, part.Cid);
 
-                CachedMedia existing = MediaCache.Existing(fileName);
-                if (existing != null && existing.Size > 0)
+                Cache(detail, part, delegate(long received, long length)
                 {
-                    SaveEntry(detail, part, fileName, existing.Size);
-                    CacheParts(detail, index + 1, onProgress, onDone);
-                    return;
-                }
-
-                PlayUrlService.Fetch(detail.Bvid, part.Cid, "html5", delegate(PlayUrl play)
+                    if (onProgress != null)
+                    {
+                        onProgress(part, received, length);
+                    }
+                }, delegate(bool ok, string message)
                 {
-                    try
+                    if (!ok)
                     {
-                        if (play == null || !play.Ok || play.Urls.Count == 0)
-                        {
-                            SafeDone(onDone, false, "P" + page + "/" + total + " 取地址失败："
-                                + (play == null || string.IsNullOrEmpty(play.Error) ? "未知原因" : play.Error));
-                            return;
-                        }
-
-                        MediaCache.Download(play.Urls[0], fileName,
-                            delegate(long received, long length)
-                            {
-                                try
-                                {
-                                    if (onProgress != null)
-                                    {
-                                        onProgress(part, received, length);
-                                    }
-                                }
-                                catch (Exception)
-                                {
-                                }
-                            },
-                            delegate(CachedMedia media)
-                            {
-                                try
-                                {
-                                    if (media == null || !media.Ok)
-                                    {
-                                        SafeDone(onDone, false, "P" + page + "/" + total + " 下载失败："
-                                            + (media == null || string.IsNullOrEmpty(media.Error) ? "未知原因" : media.Error));
-                                        return;
-                                    }
-
-                                    SaveEntry(detail, part, fileName, media.Size);
-                                    CacheParts(detail, index + 1, onProgress, onDone);
-                                }
-                                catch (Exception ex)
-                                {
-                                    SafeDone(onDone, false, "P" + page + " 缓存回调出错: " + ex.Message);
-                                }
-                            });
+                        SafeDone(onDone, false, "P" + page + "/" + total + "：" + message);
+                        return;
                     }
-                    catch (Exception ex)
-                    {
-                        SafeDone(onDone, false, "P" + page + " 缓存出错: " + ex.Message);
-                    }
+                    CacheParts(detail, index + 1, missingDanmaku + (MediaCache.HasDanmaku(fileName) ? 0 : 1),
+                        onProgress, onDone);
                 });
             }
             catch (Exception ex)
