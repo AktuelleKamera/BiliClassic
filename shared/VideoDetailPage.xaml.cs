@@ -50,6 +50,8 @@ namespace BiliClassic
         private bool _favLoading;
 
         private bool _favUpdating;
+        private string _favAid;
+        private string _favBvid;
 
         private List<FavFolderItem> _favOptions = new List<FavFolderItem>();
 
@@ -518,14 +520,35 @@ namespace BiliClassic
 
         private void FavoriteAppBarButton_Click(object sender, EventArgs e)
         {
-            if (_favLoading)
-            {
-                return;
-            }
             if (_detail == null || string.IsNullOrEmpty(_detail.Aid))
             {
                 //ShowStatus("还没拿到视频信息，稍等一下");
                 ShowStatus("还没拿到视频信息，稍等一下", 0, false);
+                return;
+            }
+            OpenFavoriteFolders(_detail.Aid, _detail.Bvid, "");
+        }
+
+        private void RelatedFavorite_Click(object sender, RoutedEventArgs e)
+        {
+            Microsoft.Phone.Controls.MenuItem menu = sender as Microsoft.Phone.Controls.MenuItem;
+            VideoItem item = menu == null ? null : menu.DataContext as VideoItem;
+            if (item == null || _favLoading || _favUpdating)
+            {
+                return;
+            }
+            if (string.IsNullOrEmpty(item.Aid))
+            {
+                ShowStatus("没有拿到相关视频的AV号", 0, false);
+                return;
+            }
+            OpenFavoriteFolders(item.Aid, item.Bvid, item.Title);
+        }
+
+        private void OpenFavoriteFolders(string aid, string bvid, string title)
+        {
+            if (_favLoading || _favUpdating)
+            {
                 return;
             }
             if (!BiliSession.IsLoggedIn)
@@ -544,6 +567,9 @@ namespace BiliClassic
             }
 
             _favLoading = true;
+            _favAid = aid;
+            _favBvid = bvid;
+            FavTitle.Text = string.IsNullOrEmpty(title) ? "选择收藏夹" : "收藏：" + title;
             FavStatus.Text = "正在加载收藏夹…";
             FavFolderList.ItemsSource = null;
             FavOverlay.Visibility = Visibility.Visible;
@@ -581,7 +607,8 @@ namespace BiliClassic
         private void FavFolderList_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             FavFolderItem option = FavFolderList.SelectedItem as FavFolderItem;
-            if (option == null || _favUpdating || _detail == null)
+            if (option == null || _favUpdating || string.IsNullOrEmpty(_favAid)
+                || FavOverlay.Visibility != Visibility.Visible)
             {
                 return;
             }
@@ -590,7 +617,7 @@ namespace BiliClassic
             _favUpdating = true;
             FavStatus.Text = "正在收藏…";
 
-            FavoriteService.Add(_detail.Aid, _detail.Bvid, option.Fid, delegate(bool ok, string error)
+            FavoriteService.Add(_favAid, _favBvid, option.Fid, delegate(bool ok, string error)
             {
                 Dispatcher.BeginInvoke(new Action(delegate
                 {

@@ -183,6 +183,11 @@
                                 <DataTemplate>
                                     <!-- 卡片与首页推荐同一套模板 -->
                                     <Grid Margin="0,0,0,14">
+                                        <toolkit:ContextMenuService.ContextMenu>
+                                            <toolkit:ContextMenu>
+                                                <toolkit:MenuItem Header="收藏" Click="RelatedFavorite_Click"/>
+                                            </toolkit:ContextMenu>
+                                        </toolkit:ContextMenuService.ContextMenu>
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto"/>
                                             <ColumnDefinition Width="*"/>
@@ -348,7 +353,7 @@
                         <RowDefinition Height="*"/>
                         <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
-                    <TextBlock Text="选择收藏夹" FontSize="24" Foreground="White"/>
+                    <TextBlock x:Name="FavTitle" Text="选择收藏夹" TextWrapping="Wrap" FontSize="24" Foreground="White"/>
                     <ListBox x:Name="FavFolderList" Grid.Row="1" Margin="0,10,0,0"
                              SelectionChanged="FavFolderList_SelectionChanged">
                         <ListBox.ItemTemplate>
