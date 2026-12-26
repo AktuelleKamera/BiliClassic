@@ -34,6 +34,6 @@ using System.Resources;
 // 方法是按如下方式使用“*”:
 
 //别忘记改APIClass里的版本号（（（
-[assembly: AssemblyVersion("0.4.1.15")]
-[assembly: AssemblyFileVersion("0.4.1.15")]
+[assembly: AssemblyVersion("0.5.0.0")]
+[assembly: AssemblyFileVersion("0.5.0.0")]
 [assembly: NeutralResourcesLanguageAttribute("zh-CN")]

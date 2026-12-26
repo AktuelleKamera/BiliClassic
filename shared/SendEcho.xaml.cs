@@ -52,7 +52,7 @@ namespace BiliClassic
             if (ContextTextBox != null && ContentLimitText != null)
             {
                 ContextTextBox.MaxLength = ContentLimit;
-                ContentLimitText.Text = "最多 " + ContentLimit + " 字";
+                ContentLimitText.Text = "最多" + ContentLimit + "字";
             }
         }
 
@@ -66,7 +66,7 @@ namespace BiliClassic
             }
             if (context.Length > ContentLimit)
             {
-                ShowPostResult("当前类型最多 " + ContentLimit + " 字", "发布失败");
+                ShowPostResult("当前类型最多" + ContentLimit + "字", "发布失败");
                 return;
             }
 

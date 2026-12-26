@@ -64,7 +64,7 @@
                     <RadioButton Content="对开发者发电" GroupName="EchoType" Tag="spark" Checked="PostType_Checked" />
                     <TextBlock Height="30" Name="textBlock1" Text="内容" />
                     <TextBox Name="ContextTextBox" Text="" Width="460" MinHeight="150" MaxHeight="500" AcceptsReturn="True" TextWrapping="Wrap" MaxLength="300" />
-                    <TextBlock x:Name="ContentLimitText" Text="最多 300 字" Style="{StaticResource PhoneTextSubtleStyle}" />
+                    <TextBlock x:Name="ContentLimitText" Text="最多300字" Style="{StaticResource PhoneTextSubtleStyle}" />
                     <TextBlock Height="30" Name="textBlock2" Text="署名（可留空，默认匿名）" />
                     <TextBox Height="71" Name="NameTextBox" Text="" Width="460" />
                     <TextBlock Height="30" Name="textBlock3" Text="机型" />
