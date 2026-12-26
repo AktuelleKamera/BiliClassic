@@ -12,12 +12,14 @@ namespace BiliClassic
 {
     public partial class DynamicDetailPage : PhoneApplicationPage
     {
+        private static DynamicItem _pendingItem;
         private readonly ObservableCollection<CommentItem> _comments =
             new ObservableCollection<CommentItem>();
 
         private DynamicItem _item;
         private string _id = "";
         private bool _loaded;
+        private bool _detailLoading;
 
         private bool _commentLoading;
         private int _commentPage;
@@ -28,6 +30,20 @@ namespace BiliClassic
             InitializeComponent();
             ThemeHelper.ApplyPage(this);
             CommentList.ItemsSource = _comments;
+        }
+
+        public static void Open(NavigationService navigation, DynamicItem item)
+        {
+            if (item == null || string.IsNullOrEmpty(item.DynamicId))
+            {
+                return;
+            }
+            _pendingItem = item;
+            if (!navigation.Navigate(new Uri("/DynamicDetailPage.xaml?id="
+                + Uri.EscapeDataString(item.DynamicId), UriKind.Relative)))
+            {
+                _pendingItem = null;
+            }
         }
 
         protected override void OnNavigatedTo(NavigationEventArgs e)
@@ -45,25 +61,41 @@ namespace BiliClassic
                 return;
             }
             _loaded = true;
+            DynamicItem pending = _pendingItem;
+            _pendingItem = null;
+            if (pending != null && pending.DynamicId == _id)
+            {
+                ShowItem(pending);
+            }
             LoadDetail();
         }
 
         private void LoadDetail()
         {
-            StatusText.Text = "正在加载动态…";
+            if (_detailLoading || _commentLoading)
+            {
+                return;
+            }
+            _detailLoading = true;
+            SetDetailStatus("正在加载动态…");
             DynamicService.FetchDetail(_id, delegate(DynamicItem item, string error)
             {
                 Dispatcher.BeginInvoke(new Action(delegate
                 {
+                    _detailLoading = false;
                     if (item == null)
                     {
-                        StatusText.Text = string.IsNullOrEmpty(error) ? "加载失败" : error;
+                        string message = _item == null ? "动态详情加载失败" : "动态详情加载失败，仍显示已有内容";
+                        SetDetailStatus(message + (string.IsNullOrEmpty(error) ? "" : "：" + error));
+                        if (_item != null && _commentPage == 0)
+                        {
+                            LoadComments(1);
+                        }
                         return;
                     }
 
-                    _item = item;
-                    DataContext = item;
-                    RequestImages(item);
+                    ShowItem(item);
+                    SetDetailStatus("");
 
                     _commentPage = 0;
                     _commentHasMore = false;
@@ -73,6 +105,19 @@ namespace BiliClassic
                     LoadComments(1);
                 }));
             });
+        }
+
+        private void ShowItem(DynamicItem item)
+        {
+            _item = item;
+            DataContext = item;
+            RequestImages(item);
+        }
+
+        private void SetDetailStatus(string text)
+        {
+            DetailStatusText.Text = text;
+            DetailStatusText.Visibility = text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         }
 
         private void LoadComments(int page)
@@ -117,7 +162,7 @@ namespace BiliClassic
 
                     if (!string.IsNullOrEmpty(error))
                     {
-                        StatusText.Text = error;
+                        StatusText.Text = "评论加载失败：" + error;
                     }
                     else if (_comments.Count == 0)
                     {
@@ -252,13 +297,12 @@ namespace BiliClassic
                 return;
             }
 
-            NavigationService.Navigate(new Uri(
-                "/DynamicDetailPage.xaml?id=" + _item.Forward.DynamicId, UriKind.Relative));
+            Open(NavigationService, _item.Forward);
         }
 
         private void MoreCommentButton_Click(object sender, RoutedEventArgs e)
         {
-            if (_commentLoading || !_commentHasMore)
+            if (_detailLoading || _commentLoading || !_commentHasMore)
             {
                 return;
             }

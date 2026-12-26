@@ -124,6 +124,10 @@
 
             <controls:PivotItem Header="动态">
                 <Grid Margin="12,0,12,0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
                     <ListBox x:Name="DynamicList" SelectionChanged="DynamicList_SelectionChanged" toolkit:TiltEffect.IsTiltEnabled="True">
                         <ListBox.ItemContainerStyle>
                             <Style TargetType="ListBoxItem">
@@ -220,11 +224,13 @@
                                     </ItemsControl>
 
                                     <!-- 卡片 -->
-                                    <Border Grid.Row="3" Margin="0,8,0,0" Padding="6"
+                                    <Button Grid.Row="3" Margin="0,8,0,0" Click="Card_Click"
+                                            Style="{StaticResource PlainButtonStyle}"
+                                            Visibility="{Binding CardVisibility}">
+                                    <Border Padding="6"
                                             Background="#22FFFFFF"
                                             BorderBrush="{StaticResource PhoneSubtleBrush}"
-                                            BorderThickness="1"
-                                            Visibility="{Binding CardVisibility}">
+                                            BorderThickness="1">
                                         <Grid>
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="Auto"/>
@@ -249,6 +255,7 @@
                                             </StackPanel>
                                         </Grid>
                                     </Border>
+                                    </Button>
 
                                     <!-- 转发 -->
                                     <Border Grid.Row="4" Margin="0,8,0,0" Padding="8"
@@ -286,6 +293,11 @@
                                HorizontalAlignment="Center" VerticalAlignment="Center"
                                Visibility="Collapsed"
                                Style="{StaticResource PhoneTextSubtleStyle}"/>
+                    <ScrollViewer x:Name="DynamicErrorPanel" Grid.Row="1" MaxHeight="140"
+                                  Margin="0,4,0,8" Visibility="Collapsed"
+                                  HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                        <TextBlock x:Name="DynamicErrorText" TextWrapping="Wrap"/>
+                    </ScrollViewer>
                 </Grid>
             </controls:PivotItem>
 

@@ -220,19 +220,19 @@ namespace BiliClassic
             }
             if (!BiliSession.IsLoggedIn)
             {
+                SetDynamicError("");
                 DynamicEmptyText.Text = "请先登录";
                 DynamicEmptyText.Visibility = Visibility.Visible;
                 return;
             }
 
             _dynamicLoading = true;
-            _dynamicLoaded = true;
-            _dynamicOffset = "";
             DynamicEmptyText.Visibility = Visibility.Collapsed;
             if (_dynamics.Count == 0)
             {
-                //ShowStatus("正在加载动态…");
-                ShowStatus("正在加载动态…", 0, true);
+                _progressIndicator.Text = "正在加载动态…";
+                _progressIndicator.IsIndeterminate = true;
+                _progressIndicator.IsVisible = true;
             }
 
             DynamicService.FetchFeed("", delegate(List<DynamicItem> items, string nextOffset, string error)
@@ -240,6 +240,13 @@ namespace BiliClassic
                 Dispatcher.BeginInvoke(new Action(delegate
                 {
                     _dynamicLoading = false;
+                    _progressIndicator.IsVisible = false;
+                    SetDynamicError(error);
+                    if (!string.IsNullOrEmpty(error))
+                    {
+                        return;
+                    }
+                    _dynamicLoaded = true;
                     _dynamics.Clear();
                     AppendDynamics(items);
                     if (_dynamics.Count > 0)
@@ -249,12 +256,7 @@ namespace BiliClassic
                     _dynamicOffset = nextOffset ?? "";
                     _dynamicHasMore = _dynamicOffset.Length > 0;
 
-                    if (!string.IsNullOrEmpty(error) && _dynamics.Count == 0)
-                    {
-                        //ShowStatus(error);
-                        ShowStatus(error, 0, false);
-                    }
-                    else if (_dynamics.Count == 0)
+                    if (_dynamics.Count == 0)
                     {
                         ShowStatus("");
                         DynamicEmptyText.Text = "还没有动态";
@@ -283,17 +285,24 @@ namespace BiliClassic
                 Dispatcher.BeginInvoke(new Action(delegate
                 {
                     _dynamicLoading = false;
-                    AppendDynamics(items);
-                    _dynamicOffset = nextOffset ?? "";
-                    _dynamicHasMore = _dynamicOffset.Length > 0;
-
+                    SetDynamicError(error);
                     if (!string.IsNullOrEmpty(error))
                     {
-                        //ShowStatus(error);
-                        ShowStatus(error, 0, false);
+                        return;
                     }
+                    AppendDynamics(items);
+                    _dynamicHasMore = !string.IsNullOrEmpty(nextOffset) && nextOffset != _dynamicOffset;
+                    _dynamicOffset = nextOffset ?? "";
                 }));
             });
+        }
+
+        private void SetDynamicError(string error)
+        {
+            DynamicErrorText.Text = error ?? "";
+            DynamicErrorPanel.Visibility = string.IsNullOrEmpty(error)
+                ? Visibility.Collapsed : Visibility.Visible;
+            DynamicErrorPanel.ScrollToVerticalOffset(0);
         }
 
         private void AppendDynamics(List<DynamicItem> items)
@@ -345,12 +354,7 @@ namespace BiliClassic
             }
             DynamicList.SelectedIndex = -1;
 
-            if (string.IsNullOrEmpty(item.DynamicId))
-            {
-                return;
-            }
-            NavigationService.Navigate(new Uri(
-                "/DynamicDetailPage.xaml?id=" + item.DynamicId, UriKind.Relative));
+            DynamicDetailPage.Open(NavigationService, item);
         }
 
         private void DynamicPicture_Click(object sender, RoutedEventArgs e)
@@ -382,20 +386,19 @@ namespace BiliClassic
                 "/UserProfilePage.xaml?mid=" + mid, UriKind.Relative));
         }
 
-        private void OpenDynamic(DynamicItem item)
+        private void Card_Click(object sender, RoutedEventArgs e)
         {
-            DynamicItem card = item;
-            if (string.IsNullOrEmpty(card.CardBvid)
-                && string.IsNullOrEmpty(card.CardAid)
-                && card.Forward != null)
+            FrameworkElement element = sender as FrameworkElement;
+            DynamicItem card = element == null ? null : element.DataContext as DynamicItem;
+            if (card == null)
             {
-                card = card.Forward;
+                return;
             }
 
             if (!string.IsNullOrEmpty(card.CardBvid))
             {
                 NavigationService.Navigate(new Uri(
-                    "/VideoDetailPage.xaml?bvid=" + card.CardBvid, UriKind.Relative));
+                    "/VideoDetailPage.xaml?bvid=" + Uri.EscapeDataString(card.CardBvid), UriKind.Relative));
                 return;
             }
             if (!string.IsNullOrEmpty(card.CardAid))
@@ -418,7 +421,9 @@ namespace BiliClassic
             {
                 NavigationService.Navigate(new Uri(
                     "/ArticlePage.xaml?id=" + card.CardArticleId, UriKind.Relative));
+                return;
             }
+            DynamicDetailPage.Open(NavigationService, card);
         }
 
         private void OpenWeb(string url)

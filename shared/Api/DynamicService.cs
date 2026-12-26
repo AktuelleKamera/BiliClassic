@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Text;
 
 namespace BiliClassic.Api
@@ -23,7 +24,7 @@ namespace BiliClassic.Api
             {
                 if (!string.IsNullOrEmpty(keyError))
                 {
-                    onDone(new List<DynamicItem>(), "", keyError);
+                    onDone(new List<DynamicItem>(), "", "动态签名初始化失败：" + keyError);
                     return;
                 }
 
@@ -34,27 +35,26 @@ namespace BiliClassic.Api
                 {
                     parameters["offset"] = offset;
                 }
-                DmImgParam.AddTo(parameters);
-
                 string url;
                 try
                 {
                     url = WbiSigner.Shared.SignUrl(FeedUrl, parameters);
                 }
-                catch (Exception)
+                catch (Exception ex)
                 {
-                    url = FeedUrl + "?type=all&features=" + Features;
-                    if (!string.IsNullOrEmpty(offset))
-                    {
-                        url += "&offset=" + Uri.EscapeDataString(offset);
-                    }
+                    onDone(new List<DynamicItem>(), "", "动态列表签名失败：" + ex.GetType().Name);
+                    return;
                 }
 
-                Http.GetText(url, Http.Referer, delegate(HttpResult http)
+                Http.GetTextStreaming(url, Http.Referer, delegate(HttpResult http)
                 {
                     List<DynamicItem> items = new List<DynamicItem>();
                     string nextOffset = "";
                     string error = Parse(http, items, out nextOffset);
+                    if (http == null || !http.Ok)
+                    {
+                        error = "动态列表请求失败：" + error;
+                    }
                     onDone(items, nextOffset, error);
                 });
             });
@@ -73,26 +73,29 @@ namespace BiliClassic.Api
             {
                 if (!string.IsNullOrEmpty(keyError))
                 {
-                    onDone(null, keyError);
+                    onDone(null, "动态签名初始化失败：" + keyError);
                     return;
                 }
 
                 Dictionary<string, string> parameters = new Dictionary<string, string>();
-                parameters["id"] = id;
+                parameters["id"] = dynamicId.ToString(CultureInfo.InvariantCulture);
                 parameters["features"] = Features;
-                DmImgParam.AddTo(parameters);
-
                 string url;
                 try
                 {
                     url = WbiSigner.Shared.SignUrl(DetailUrl, parameters);
                 }
-                catch (Exception)
+                catch (Exception ex)
                 {
-                    url = DetailUrl + "?id=" + id + "&features=" + Features;
+                    onDone(null, "动态详情签名失败：" + ex.GetType().Name);
+                    return;
                 }
-
-                Http.GetText(url, Http.Referer, delegate(HttpResult http)
+                if (url == DetailUrl)
+                {
+                    onDone(null, "动态详情签名不可用");
+                    return;
+                }
+                Http.GetTextStreaming(url, Http.Referer, delegate(HttpResult http)
                 {
                     DynamicItem item;
                     string error = ParseDetail(http, out item);
@@ -104,20 +107,14 @@ namespace BiliClassic.Api
         private static string ParseDetail(HttpResult http, out DynamicItem item)
         {
             item = null;
-            if (http == null || string.IsNullOrEmpty(http.Body))
+            JsonValue data;
+            string error = ReadResponse(http, out data);
+            if (error.Length > 0)
             {
-                return string.IsNullOrEmpty(http.Error) ? "没有返回内容" : http.Error;
+                return error;
             }
 
-            JsonValue root = JsonValue.Parse(http.Body);
-            int code = root["code"].AsInt();
-            if (code != 0)
-            {
-                string message = root["message"].AsString();
-                return "接口返回 code=" + code + (message.Length > 0 ? " " + message : "");
-            }
-
-            JsonValue itemJson = root["data"]["item"];
+            JsonValue itemJson = data["item"];
             if (!itemJson.IsObject || itemJson.Count == 0)
             {
                 return "动态不存在或已被删除";
@@ -133,29 +130,50 @@ namespace BiliClassic.Api
             return "";
         }
 
-        private static string Parse(HttpResult http, List<DynamicItem> items, out string nextOffset)
+        private static string ReadResponse(HttpResult http, out JsonValue data)
         {
-            nextOffset = "";
+            data = JsonValue.Null;
             if (http == null || string.IsNullOrEmpty(http.Body))
             {
-                return string.IsNullOrEmpty(http.Error) ? "没有返回内容" : http.Error;
+                return http == null || string.IsNullOrEmpty(http.Error) ? "没有返回内容" : http.Error;
             }
 
-            JsonValue root = JsonValue.Parse(http.Body);
-            int code = root["code"].AsInt();
-            if (code != 0)
+            JsonValue root = JsonValue.Parse(http.Body.TrimStart('\uFEFF'));
+            string code = root["code"].AsString();
+            if (code.Length == 0)
+            {
+                return "动态响应格式无效";
+            }
+            if (code != "0")
             {
                 string message = root["message"].AsString();
                 return "接口返回 code=" + code + (message.Length > 0 ? " " + message : "");
             }
 
-            JsonValue data = root["data"];
+            data = root["data"];
+            return data.IsObject ? "" : "动态响应缺少数据";
+        }
+
+        private static string Parse(HttpResult http, List<DynamicItem> items, out string nextOffset)
+        {
+            nextOffset = "";
+            JsonValue data;
+            string error = ReadResponse(http, out data);
+            if (error.Length > 0)
+            {
+                return error;
+            }
+
+            JsonValue list = data["items"];
+            if (!list.IsArray && !list.IsNull)
+            {
+                return "动态列表格式无效";
+            }
             if (data["has_more"].AsBool())
             {
                 nextOffset = data["offset"].AsString();
             }
 
-            JsonValue list = data["items"];
             for (int i = 0; i < list.Count; i++)
             {
                 try
