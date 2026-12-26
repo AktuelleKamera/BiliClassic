@@ -22,7 +22,6 @@ namespace BiliClassic.Api
         public const int PageSize = 40;
 
         private static readonly Regex CodeRegex = new Regex(@"""code"":\s*(-?\d+)");
-        private static readonly Regex LevelRegex = new Regex(@"""current_level"":\s*(\d+)");
         private static readonly Regex BvidRegex = new Regex(@"""bvid"":\s*""([^""]+)""");
         private static readonly Regex PicRegex = new Regex(@"""pic"":\s*""([^""]+)""");
         private static readonly Regex TitleRegex = new Regex(@"""title"":\s*""((?:[^""\\]|\\.)*)""");
@@ -52,28 +51,37 @@ namespace BiliClassic.Api
         {
             if (http == null || string.IsNullOrEmpty(http.Body))
             {
-                return string.IsNullOrEmpty(http.Error) ? "没有返回内容" : http.Error;
+                return http == null || string.IsNullOrEmpty(http.Error) ? "没有返回内容" : http.Error;
             }
 
-            string body = http.Body;
-            Match code = CodeRegex.Match(body);
-            if (code.Success && code.Groups[1].Value != "0")
+            JsonValue root = JsonValue.Parse(http.Body.TrimStart('\uFEFF'));
+            string code = root["code"].AsString();
+            if (code != "0")
             {
-                return "接口返回 code=" + code.Groups[1].Value;
+                return code.Length == 0 ? "名片响应格式无效" : "接口返回code=" + code;
             }
 
-            card.Name = JsonText.ReadString(body, "name");
-            card.Face = JsonText.ReadString(body, "face");
-            card.Sign = JsonText.ReadString(body, "sign");
-            card.Fans = (int)ReadNumber(body, "follower");
-            card.Following = (int)ReadNumber(body, "following");
-
-            Match level = LevelRegex.Match(body);
-            if (level.Success)
+            JsonValue data = root["data"];
+            JsonValue profile = data["card"];
+            if (!profile.IsObject)
             {
-                int.TryParse(level.Groups[1].Value, out card.Level);
+                return "没有返回名片资料";
             }
 
+            card.Name = profile["name"].AsString();
+            card.Face = profile["face"].AsString();
+            if (card.Face.StartsWith("//", StringComparison.Ordinal))
+            {
+                card.Face = "https:" + card.Face;
+            }
+            card.Sign = profile["sign"].AsString();
+            card.Fans = data["follower"].AsInt();
+            card.Level = profile["level_info"]["current_level"].AsInt();
+            card.Following = profile["attention"].AsInt();
+            if (card.Following <= 0)
+            {
+                card.Following = profile["friend"].AsInt();
+            }
             return "";
         }
 
@@ -314,14 +322,6 @@ namespace BiliClassic.Api
                 }
             }
             return objects;
-        }
-
-        private static long ReadNumber(string text, string field)
-        {
-            string pattern = (char)34 + field + (char)34 + ": *([0-9]+)";
-            Match m = Regex.Match(text, pattern);
-            long value;
-            return m.Success && long.TryParse(m.Groups[1].Value, out value) ? value : 0;
         }
 
         private static string FirstGroup(Regex regex, string text)

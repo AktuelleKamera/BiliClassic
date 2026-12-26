@@ -187,22 +187,20 @@ namespace BiliClassic.Api
                         return;
                     }
 
-                    Match outer = Regex.Match(http.Body, @"""code"":\s*(-?\d+)");
-                    if (!outer.Success || outer.Groups[1].Value != "0")
+                    JsonValue root = JsonValue.Parse(http.Body.TrimStart('\uFEFF'));
+                    string outer = root["code"].AsString();
+                    if (outer != "0")
                     {
-                        result.Error = "接口返回 code=" + (outer.Success ? outer.Groups[1].Value : "?");
+                        result.Error = "接口返回 code=" + (outer.Length == 0 ? "?" : outer);
                         onDone(result);
                         return;
                     }
 
-                    int dataIndex = http.Body.IndexOf("\"data\"", StringComparison.Ordinal);
-                    string tail = dataIndex >= 0 ? http.Body.Substring(dataIndex) : http.Body;
-                    Match inner = Regex.Match(tail, @"""code"":\s*(-?\d+)");
-
+                    JsonValue data = root["data"];
                     int scanCode;
-                    if (!inner.Success || !int.TryParse(inner.Groups[1].Value, out scanCode))
+                    if (!int.TryParse(data["code"].AsString(), out scanCode))
                     {
-                        result.Error = "无法解析扫码状态: " + Head(http.Body, 160);
+                        result.Error = "无法解析扫码状态";
                         onDone(result);
                         return;
                     }
@@ -211,21 +209,18 @@ namespace BiliClassic.Api
                     {
                         result.State = QrLoginState.Success;
 
-                        Match mid = Regex.Match(tail, @"""mid"":\s*(\d+)");
-                        if (mid.Success)
+                        string mid = data["mid"].AsString();
+                        if (mid.Length > 0)
                         {
-                            BiliSession.Mid = mid.Groups[1].Value;
+                            BiliSession.Mid = mid;
                         }
-                        string csrf = JsonText.ReadString(tail, "csrf");
+                        string csrf = data["csrf"].AsString();
                         if (csrf.Length > 0)
                         {
                             BiliSession.Csrf = csrf;
                         }
 
-                        Match cross = Regex.Match(tail, @"""url"":\s*""([^""]+)""");
-                        string crossUrl = cross.Success
-                            ? UnescapeJson(cross.Groups[1].Value)
-                            : "";
+                        string crossUrl = data["url"].AsString();
 
                         BiliSession.MergeSetCookie(http.SetCookie);
                         BiliSession.MergeCookiesInText(http.Body);
@@ -286,7 +281,13 @@ namespace BiliClassic.Api
                         return;
                     }
 
-                    int code = ReadInt(http.Body, "code", -1);
+                    int code;
+                    if (!int.TryParse(JsonValue.Parse(http.Body.TrimStart('\uFEFF'))["code"].AsString(), out code))
+                    {
+                        result.Error = "无法解析扫码状态";
+                        onDone(result);
+                        return;
+                    }
                     if (code == 0)
                     {
                         string cookies = ExtractCookieInfo(http.Body);
@@ -320,11 +321,11 @@ namespace BiliClassic.Api
                     {
                         result.State = QrLoginState.Expired;
                     }
-                    else if (code == 86039 || code == 86090)
+                    else if (code == 86090)
                     {
                         result.State = QrLoginState.Scanned;
                     }
-                    else if (code == 86101)
+                    else if (code == 86039 || code == 86101)
                     {
                         result.State = QrLoginState.NotScanned;
                     }
