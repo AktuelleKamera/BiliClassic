@@ -202,6 +202,12 @@ namespace BiliClassic
             ImageViewerPage.Show(picture.Group, picture.Group.IndexOf(picture));
         }
 
+        private void CommentReplies_Click(object sender, RoutedEventArgs e)
+        {
+            FrameworkElement element = sender as FrameworkElement;
+            SecPingLunPage.Open(NavigationService, element == null ? null : element.DataContext as CommentItem);
+        }
+
         private void Card_Click(object sender, RoutedEventArgs e)
         {
             if (_item == null)

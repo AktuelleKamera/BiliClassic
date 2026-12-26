@@ -395,7 +395,6 @@ namespace BiliClassic.Api
 
         private readonly int _kind;
         private readonly bool _bool;
-        private readonly double _number;
         private readonly string _string;
         private readonly List<JsonValue> _array;
         private readonly Dictionary<string, JsonValue> _object;
@@ -413,10 +412,10 @@ namespace BiliClassic.Api
             _bool = value;
         }
 
-        private JsonValue(double value)
+        private JsonValue(string value, int kind)
         {
-            _kind = KindNumber;
-            _number = value;
+            _kind = kind;
+            _string = value;
         }
 
         private JsonValue(string value)
@@ -495,13 +494,9 @@ namespace BiliClassic.Api
 
         public string AsString()
         {
-            if (_kind == KindString)
+            if (_kind == KindString || _kind == KindNumber)
             {
                 return _string;
-            }
-            if (_kind == KindNumber)
-            {
-                return _number.ToString(CultureInfo.InvariantCulture);
             }
             if (_kind == KindBool)
             {
@@ -578,7 +573,8 @@ namespace BiliClassic.Api
                 pos += 4;
                 return Null;
             }
-            return new JsonValue(ParseNumber(text, ref pos));
+            string number = ParseNumber(text, ref pos);
+            return number.Length == 0 ? Null : new JsonValue(number, KindNumber);
         }
 
         private static JsonValue ParseObject(string text, ref int pos)
@@ -689,7 +685,7 @@ namespace BiliClassic.Api
             return JsonText.Unescape(raw);
         }
 
-        private static double ParseNumber(string text, ref int pos)
+        private static string ParseNumber(string text, ref int pos)
         {
             int start = pos;
             while (pos < text.Length)
@@ -704,10 +700,7 @@ namespace BiliClassic.Api
                 break;
             }
 
-            double value;
-            double.TryParse(text.Substring(start, pos - start),
-                NumberStyles.Float, CultureInfo.InvariantCulture, out value);
-            return value;
+            return text.Substring(start, pos - start);
         }
 
         private static void Skip(string text, ref int pos)

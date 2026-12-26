@@ -856,11 +856,7 @@ namespace BiliClassic
                 return;
             }
 
-            var item = button.DataContext as CommentItem;
-
-            app._sec_comment_temp = item;
-            NavigationService.Navigate(new Uri("/SecPingLunPage.xaml", UriKind.Relative));
-                //System.Diagnostics.Debug.WriteLine("PPP rpid=" + item.Rpid + " mes=" + item.Message);
+            SecPingLunPage.Open(NavigationService, button.DataContext as CommentItem);
         }
 
         private void CommentPicture_Click(object sender, RoutedEventArgs e)

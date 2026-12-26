@@ -34,6 +34,56 @@ namespace BiliClassic
             };
         }
 
+        public static void AttachPrefetch(ListBox list, Func<bool> canLoad, Action load)
+        {
+            ScrollViewer viewer = null;
+            int lastRequestedCount = -1;
+            list.Unloaded += delegate { viewer = null; };
+            list.LayoutUpdated += delegate
+            {
+                int count = list.Items.Count;
+                if (count == 0 || count == lastRequestedCount || list.ActualHeight <= 0 || !canLoad())
+                {
+                    return;
+                }
+
+                if (viewer == null)
+                {
+                    viewer = FindChild<ScrollViewer>(list);
+                }
+                if (viewer == null || viewer.ActualHeight <= 0 || !IsNearEnd(list, viewer, count))
+                {
+                    return;
+                }
+
+                lastRequestedCount = count;
+                load();
+            };
+        }
+
+        private static bool IsNearEnd(ListBox list, ScrollViewer viewer, int count)
+        {
+            if (viewer.VerticalOffset >= viewer.ScrollableHeight)
+            {
+                return true;
+            }
+
+            ListBoxItem last = list.ItemContainerGenerator.ContainerFromIndex(count - 1) as ListBoxItem;
+            if (last == null)
+            {
+                return false;
+            }
+            try
+            {
+                double y = last.TransformToVisual(viewer).Transform(new Point(0, 0)).Y;
+                return y <= viewer.ActualHeight + Threshold;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
         private static void Check(ListBox list, ScrollViewer viewer, Action onBottom,
                                   ref double lastOffset, ref DateTime lastAt)
         {

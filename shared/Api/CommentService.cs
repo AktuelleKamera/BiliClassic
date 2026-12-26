@@ -4,7 +4,6 @@ using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows;
-using System.Collections.ObjectModel;
 
 namespace BiliClassic.Api
 {
@@ -15,6 +14,8 @@ namespace BiliClassic.Api
         public string Rpid { get; set; }
 
         public string Oid { get; set; }
+
+        public int ReplyType { get; set; }
 
         public string Message { get; set; }
 
@@ -33,10 +34,8 @@ namespace BiliClassic.Api
 
         public Visibility MoreReplyVisibility
         {
-            get { return HaveMore ? Visibility.Collapsed : Visibility.Visible; }
+            get { return HaveMore ? Visibility.Visible : Visibility.Collapsed; }
         }
-
-        //public ObservableCollection<Sec_CommentItem> Replies { get; set; }
 
         public CommentItem()
         {
@@ -49,27 +48,8 @@ namespace BiliClassic.Api
         }
     }
 
-    public sealed class Sec_CommentItem
-    {
-        public UserItem Author { get; set; }
-
-        public string Message { get; set; }
-
-        public string InfoLine { get; set; }
-
-        public Sec_CommentItem()
-        {
-            Author = new UserItem();
-            Message = "";
-            InfoLine = "";
-        }
-    }
-
     public static class CommentService
     {
-        private static readonly Regex ImgSrcRegex =
-            new Regex(@"""img_src"":\s*""([^""]+)""");
-
         //原来的先不动了
         private const string WbiUrl = "https://api.bilibili.com/x/v2/reply/wbi/main";
         private const string LegacyUrl = "https://api.bilibili.com/x/v2/reply";
@@ -150,98 +130,32 @@ namespace BiliClassic.Api
                         });
                     return;
                 }
-                FetchWbi(oid, state, replyType, onDone);
+                FetchWbi(oid, page, state, replyType, onDone);
             });
         }
 
-        public static void SecFetch(string oid, string rpid, int page, //int replyType,
-                                 Action<List<Sec_CommentItem>, bool, string> onDone)
+        public static void FetchThread(string oid, string rpid, int replyType, int page,
+                                       Action<List<CommentItem>, bool, string> onDone)
         {
-
-            System.Diagnostics.Debug.WriteLine("BBB" + oid + " " + rpid);
-            if (string.IsNullOrEmpty(oid))
+            if (!IsPositiveId(oid) || !IsPositiveId(rpid) || replyType <= 0)
             {
-                onDone(new List<Sec_CommentItem>(), false, "缺少oid，取不了评论");
+                onDone(new List<CommentItem>(), false, "缺少有效的评论信息");
                 return;
             }
 
-            /*
-            //if (replyType <= 0)
-            //{
-               int replyType = 1;
-            //}
-            PagingState state = GetState(replyType + ":" + oid);
-
-            if (page <= 1)
-            {
-                state.Offset = "";
-                state.Ended = false;
-            }
-
-            if (state.Ended)
-            {
-                onDone(new List<Sec_CommentItem>(), false, "");
-                return;
-            }
-            */
-            FetchSec(oid, rpid, page,
-                        delegate(List<Sec_CommentItem> legacy, bool more, string legacyError)
-                        {
-                            System.Diagnostics.Debug.WriteLine("ZZZ" + oid + " " + rpid);
-                            if (legacy.Count == 0 && legacyError.Length == 0)
-                            {
-                                onDone(legacy, false, "");
-                                return;
-                            }
-                            onDone(legacy, more, legacyError);
-                        });
-            /*
-            WbiSigner.EnsureReady(delegate(string keyError)
-            {
-                System.Diagnostics.Debug.WriteLine("ZZZ" + oid + " " + rpid);
-                if (!string.IsNullOrEmpty(keyError))
-                {
-                    System.Diagnostics.Debug.WriteLine("CCC" + oid + " " + rpid);
-                    FetchSec(oid, rpid, page,
-                        delegate(List<Sec_CommentItem> legacy, bool more, string legacyError)
-                        {
-                            if (legacy.Count == 0 && legacyError.Length == 0)
-                            {
-                                onDone(legacy, false, keyError);
-                                return;
-                            }
-                            onDone(legacy, more, legacyError);
-                        });
-                    return;
-                }
-                else
-                {
-                    System.Diagnostics.Debug.WriteLine(keyError);
-                }
-                //FetchWbi(oid, state, replyType, onDone);
-            });
-            */
-        }
-
-        private static void FetchSec(string oid, string rpid, int page, //int replyType,
-                                        Action<List<Sec_CommentItem>, bool, string> onDone)
-        {
-            //string url = LegacyUrl + "?type=" + replyType + "&oid=" + oid
-            //    + "&pn=" + page + "&ps=" + PageSize + "&sort=2";
-            string url = LegacyUrl + "/reply?oid=" + oid + "&type=1&root=" + rpid + "&pn=" + page;
-
-            
-
+            string url = LegacyUrl + "/reply?oid=" + Uri.EscapeDataString(oid)
+                + "&type=" + replyType + "&root=" + Uri.EscapeDataString(rpid)
+                + "&pn=" + page + "&ps=" + PageSize;
             Http.GetText(url, Http.Referer, delegate(HttpResult http)
             {
-                List<Sec_CommentItem> items = new List<Sec_CommentItem>();
-                bool hasMore = false;
-                string error = SecParse(http, items, out hasMore, false, null, oid);
+                List<CommentItem> items = new List<CommentItem>();
+                bool hasMore;
+                string error = Parse(http, items, out hasMore, null, oid, replyType, page);
                 onDone(items, hasMore, error);
             });
         }
 
-        private static void FetchWbi(string oid, PagingState state, int replyType,
+        private static void FetchWbi(string oid, int page, PagingState state, int replyType,
                                      Action<List<CommentItem>, bool, string> onDone)
         {
             Dictionary<string, string> parameters = new Dictionary<string, string>();
@@ -255,7 +169,7 @@ namespace BiliClassic.Api
             string query = WbiSigner.Shared.SignQuery(parameters);
             if (query.Length == 0)
             {
-                FetchLegacy(oid, 1, replyType, onDone);
+                FetchLegacy(oid, page, replyType, onDone);
                 return;
             }
 
@@ -263,12 +177,12 @@ namespace BiliClassic.Api
             {
                 List<CommentItem> items = new List<CommentItem>();
                 bool hasMore = false;
-                string error = Parse(http, items, out hasMore, true, state, oid);
+                string error = Parse(http, items, out hasMore, state, oid, replyType, page);
 
                 if (items.Count == 0 && !string.IsNullOrEmpty(error))
                 {
                     string wbiError = error;
-                    FetchLegacy(oid, 1, replyType,
+                    FetchLegacy(oid, page, replyType,
                         delegate(List<CommentItem> legacy, bool more, string legacyError)
                     {
                         if (legacy.Count == 0 && legacyError.Length == 0)
@@ -295,7 +209,7 @@ namespace BiliClassic.Api
             {
                 List<CommentItem> items = new List<CommentItem>();
                 bool hasMore = false;
-                string error = Parse(http, items, out hasMore, false, null, oid);
+                string error = Parse(http, items, out hasMore, null, oid, replyType, page);
                 onDone(items, hasMore, error);
             });
         }
@@ -373,257 +287,131 @@ namespace BiliClassic.Api
         }
 
         private static string Parse(HttpResult http, List<CommentItem> items, out bool hasMore,
-                                    bool cursorPaging, PagingState state, string oid)
+                                    PagingState state, string oid, int replyType, int page)
         {
             hasMore = false;
             if (http == null || string.IsNullOrEmpty(http.Body))
             {
-                return string.IsNullOrEmpty(http.Error) ? "没有返回内容" : http.Error;
+                return http == null || string.IsNullOrEmpty(http.Error) ? "没有返回内容" : http.Error;
             }
 
-            string body = http.Body;
-            //TXT_File.Txt_File_Writer_Add(body, "TEXT.txt");
-            string error = DescribeCode(body);
-            if (error != null)
+            JsonValue root = JsonValue.Parse(http.Body.TrimStart('\uFEFF'));
+            string code = root["code"].AsString();
+            if (code != "0")
             {
-                return error;
-            }
-
-            ParseReplies(body, items, oid);
-            //ParseReplies(body, items);
-
-            if (items.Count == 0)
-            {
-                if (body.IndexOf("\"rpid\"", StringComparison.Ordinal) >= 0)
+                if (code.Length == 0)
                 {
-                    return "有评论数据但解析到0条：" + JsonText.Head(body, 150);
+                    return "评论响应格式无效";
                 }
-
-                if (state != null)
-                {
-                    state.Offset = "";
-                    state.Ended = true;
-                }
-                return "";
+                string friendly = FriendlyCode(code);
+                string message = root["message"].AsString();
+                return "接口返回code=" + code + (friendly.Length == 0 ? "" : "（" + friendly + "）")
+                    + (message.Length == 0 ? "" : "：" + message);
             }
 
-            if (cursorPaging && state != null)
+            JsonValue data = root["data"];
+            if (!data.IsObject)
             {
-                string next = JsonText.ReadString(body, "next_offset");
-                bool isEnd = Regex.IsMatch(body, @"""is_end"":\s*true");
+                return "评论响应缺少数据";
+            }
+            JsonValue replies = data["replies"];
+            if (!replies.IsArray && !replies.IsNull)
+            {
+                return "评论列表格式无效";
+            }
+
+            Dictionary<string, bool> seen = new Dictionary<string, bool>();
+            for (int i = 0; i < replies.Count; i++)
+            {
+                CommentItem item = ParseReply(replies[i], oid, replyType);
+                if (item != null && !seen.ContainsKey(item.Rpid))
+                {
+                    seen.Add(item.Rpid, true);
+                    items.Add(item);
+                }
+            }
+            if (replies.Count > 0 && items.Count == 0)
+            {
+                return "未能解析评论条目";
+            }
+
+            if (state != null)
+            {
+                JsonValue cursor = data["cursor"];
+                string next = cursor["pagination_reply"]["next_offset"].AsString();
+                if (next.Length == 0)
+                {
+                    next = cursor["next_offset"].AsString();
+                }
+                state.Ended = cursor["is_end"].AsBool() || next.Length == 0 || next == state.Offset;
                 state.Offset = next;
-                state.Ended = isEnd || next.Length == 0;
                 hasMore = !state.Ended;
             }
-            else
+            else if (replies.Count > 0)
             {
-                hasMore = items.Count >= PageSize;
+                JsonValue paging = data["page"];
+                long size = paging["size"].AsLong();
+                long total = paging["count"].AsLong();
+                hasMore = size > 0 && total > 0
+                    ? page < (total - 1) / size + 1
+                    : replies.Count >= PageSize;
             }
-
             return "";
         }
 
-        private static string SecParse(HttpResult http, List<Sec_CommentItem> items, out bool hasMore,
-                                    bool cursorPaging, PagingState state, string oid)
+        private static CommentItem ParseReply(JsonValue reply, string oid, int replyType)
         {
-            hasMore = false;
-            if (http == null || string.IsNullOrEmpty(http.Body))
+            string rpid = reply["rpid_str"].AsString();
+            if (!IsPositiveId(rpid))
             {
-                return string.IsNullOrEmpty(http.Error) ? "没有返回内容" : http.Error;
+                rpid = reply["rpid"].AsString();
+            }
+            if (!IsPositiveId(rpid))
+            {
+                return null;
             }
 
-            string body = http.Body;
-            //TXT_File.Txt_File_Writer_Add(body, "TEXT.txt");
-            string error = DescribeCode(body);
-            if (error != null)
-            {
-                return error;
-            }
-            System.Diagnostics.Debug.WriteLine("AAAA" + items.Count);
-            SecParseReplies(body, items, oid);
-            System.Diagnostics.Debug.WriteLine("BBBB" + items.Count);
-            //ParseReplies(body, items);
+            CommentItem item = new CommentItem();
+            item.Rpid = rpid;
+            item.Oid = oid;
+            item.ReplyType = replyType;
+            JsonValue member = reply["member"];
+            item.Author.Name = member["uname"].AsString();
+            item.Author.Mid = member["mid"].AsString();
+            item.Author.AvatarUrl = Normalize(member["avatar"].AsString());
+            JsonValue content = reply["content"];
+            item.Message = content["message"].AsString();
 
-            if (items.Count == 0)
+            JsonValue pictures = content["pictures"];
+            for (int i = 0; i < pictures.Count; i++)
             {
-                if (body.IndexOf("\"rpid\"", StringComparison.Ordinal) >= 0)
+                string url = Normalize(pictures[i]["img_src"].AsString());
+                if (url.Length == 0)
                 {
-                    return "有评论数据但解析到0条：" + JsonText.Head(body, 150);
-                }
-
-                if (state != null)
-                {
-                    state.Offset = "";
-                    state.Ended = true;
-                }
-                return "";
-            }
-
-            if (cursorPaging && state != null)
-            {
-                string next = JsonText.ReadString(body, "next_offset");
-                bool isEnd = Regex.IsMatch(body, @"""is_end"":\s*true");
-                state.Offset = next;
-                state.Ended = isEnd || next.Length == 0;
-                hasMore = !state.Ended;
-            }
-            else
-            {
-                hasMore = items.Count >= PageSize;
-            }
-
-            return "";
-        }
-
-
-
-        private static void ParseReplies(string body, List<CommentItem> items, string oid)
-        {
-            object root = Json_Bili7.Parse(body);
-            if (root == null)
-                return;
-
-            int this_page_num;
-            try
-            {
-                string allCount = Json_Bili7.GetValue(root, "data.all_count");
-                this_page_num = int.Parse(allCount);
-                if (this_page_num > PageSize)
-                    this_page_num = PageSize;
-            }
-            catch
-            {
-                this_page_num = PageSize;
-            }
-
-            for (int i = 0; i < this_page_num; i++)
-            {
-                string basePath = "data.replies[" + i + "]";
-
-                string message = Json_Bili7.GetValue(root, basePath + ".content.message");
-                if (string.IsNullOrEmpty(message))
                     continue;
-
-                string rpid = Json_Bili7.GetValue(root, basePath + ".rpid");
-                if (ContainsRpid(items, rpid))
-                    continue;
-
-                CommentItem item = new CommentItem();
-                item.Rpid = rpid;
-                item.Oid = oid;
-                item.Author.Name = Json_Bili7.GetValue(root, basePath + ".member.uname");
-                item.Author.Mid = Json_Bili7.GetValue(root, basePath + ".member.mid");
-                item.Author.AvatarUrl = Normalize(Json_Bili7.GetValue(root, basePath + ".member.avatar"));
-                item.Message = message;
-
-                for (int p = 0; p < 10; p++)
-                {
-                    string src_temp = Json_Bili7.GetValue(root, basePath + ".content.pictures[" + p + "].img_src");
-                    if (string.IsNullOrEmpty(src_temp))
-                        break;
-
-                    string src = Normalize(src_temp);
-                    if (src.Length == 0)
-                        continue;
-
-                    PictureItem picture = new PictureItem();
-                    picture.Url = src;
-                    picture.Group = item.Pictures;
-                    item.Pictures.Add(picture);
-                    if (item.Thumbs.Count < 3)
-                    {
-                        item.Thumbs.Add(picture);
-                    }
                 }
-                //string first_reply_temp = Api.Json_Bili7.GetValue(root, basePath + ".replies");
-                //System.Diagnostics.Debug.WriteLine(!string.IsNullOrEmpty(first_reply_temp)+" "+first_reply_temp);
-                //item.HaveMore = !string.IsNullOrEmpty(first_reply_temp);
-                item.HaveMore = (!string.IsNullOrEmpty(Json_Bili7.GetValue(root, basePath + ".replies[0].content.message"))) || (!string.IsNullOrEmpty(Json_Bili7.GetValue(root, basePath + ".replies")));
-
-
-                int ctime = 0;
-                int.TryParse(Json_Bili7.GetValue(root, basePath + ".ctime"), out ctime);
-                string time = FormatTimeAgo(ctime);
-
-                long like = 0;
-                long.TryParse(Json_Bili7.GetValue(root, basePath + ".like"), out like);
-                item.InfoLine = like > 0 ? time + "   赞 " + like : time;
-
-                items.Add(item);
-            }
-        }
-
-        private static void SecParseReplies(string body, List<Sec_CommentItem> items, string oid)
-        {
-            object root = Json_Bili7.Parse(body);
-            if (root == null)
-                return;
-            int this_page_num;
-            try
-            {
-                string allCount = Json_Bili7.GetValue(root, "data.page.size");
-                this_page_num = int.Parse(allCount);
-                if (this_page_num > PageSize)
-                    this_page_num = PageSize;
-            }
-            catch
-            {
-                this_page_num = PageSize;
-            }
-            for (int i = 0; i < this_page_num; i++)
-            {
-                //System.Diagnostics.Debug.WriteLine(i);
-                string basePath = "data.replies[" + i + "]";
-
-                string message = Json_Bili7.GetValue(root, basePath + ".content.message");
-                if (string.IsNullOrEmpty(message))
-                    continue;
-
-                //string rpid = Api.Json_Bili7.GetValue(root, basePath + ".rpid");
-                //if (ContainsRpid(items, rpid))
-                //    continue;
-
-                Sec_CommentItem item = new Sec_CommentItem();
-                item.Author.Name = Json_Bili7.GetValue(root, basePath + ".member.uname");
-                item.Author.Mid = Json_Bili7.GetValue(root, basePath + ".member.mid");
-                item.Author.AvatarUrl = Normalize(Json_Bili7.GetValue(root, basePath + ".member.avatar"));
-                item.Message = message;
-                //string first_reply_temp = Api.Json_Bili7.GetValue(root, basePath + ".replies[0].content.message");
-
-                //item.HaveMore = !string.IsNullOrEmpty(first_reply_temp);
-
-
-                int ctime = 0;
-                int.TryParse(Json_Bili7.GetValue(root, basePath + ".ctime"), out ctime);
-                string time = FormatTimeAgo(ctime);
-
-                long like = 0;
-                long.TryParse(Json_Bili7.GetValue(root, basePath + ".like"), out like);
-                item.InfoLine = like > 0 ? time + "   赞 " + like : time;
-
-                items.Add(item);
-                //System.Diagnostics.Debug.WriteLine(items.Count + " " + this_page_num + " " + i + " " + message);
-            }
-            //System.Diagnostics.Debug.WriteLine(items.Count + " " + this_page_num);
-        }
-
-
-        private static string ReadMid(string region)
-        {
-            Match m = Regex.Match(region, @"""mid"":\s*""?(\d+)""?");
-            return m.Success ? m.Groups[1].Value : "";
-        }
-
-        private static bool ContainsRpid(List<CommentItem> items, string rpid)
-        {
-            for (int i = 0; i < items.Count; i++)
-            {
-                if (items[i].Rpid == rpid)
+                PictureItem picture = new PictureItem();
+                picture.Url = url;
+                picture.Group = item.Pictures;
+                item.Pictures.Add(picture);
+                if (item.Thumbs.Count < 3)
                 {
-                    return true;
+                    item.Thumbs.Add(picture);
                 }
             }
-            return false;
+
+            item.HaveMore = reply["rcount"].AsLong() > 0 || reply["count"].AsLong() > 0
+                || (reply["replies"].IsArray && reply["replies"].Count > 0);
+            string time = FormatTimeAgo(reply["ctime"].AsLong());
+            long like = reply["like"].AsLong();
+            item.InfoLine = like > 0 ? time + "   赞 " + like : time;
+            return item;
+        }
+
+        private static bool IsPositiveId(string value)
+        {
+            long id;
+            return long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out id) && id > 0;
         }
 
         private static string FormatTimeAgo(long unixSeconds)
@@ -656,27 +444,6 @@ namespace BiliClassic.Api
             return time.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         }
 
-        private static string DescribeCode(string body)
-        {
-            Match code = Regex.Match(JsonText.Head(body, 200), @"""code"":\s*(-?\d+)");
-            if (!code.Success)
-            {
-                return "响应里没有code：" + JsonText.Head(body, 120);
-            }
-
-            string value = code.Groups[1].Value;
-            if (value == "0")
-            {
-                return null;
-            }
-
-            string message = JsonText.ReadString(body, "message");
-            string friendly = FriendlyCode(value);
-            return "接口返回 code=" + value
-                + (friendly.Length > 0 ? "（" + friendly + "）" : "")
-                + (message.Length > 0 && message != "0" ? " " + message : "");
-        }
-
         private static string FriendlyCode(string code)
         {
             if (code == "-404" || code == "12061")
@@ -696,13 +463,6 @@ namespace BiliClassic.Api
                 return "访问权限不足";
             }
             return "";
-        }
-
-        private static long ReadNumber(string json, string field)
-        {
-            Match m = Regex.Match(json, @"""" + field + @""":\s*(-?\d+)");
-            long value;
-            return m.Success && long.TryParse(m.Groups[1].Value, out value) ? value : 0;
         }
 
         private static string JsonQuote(string value)

@@ -1,16 +1,13 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media.Imaging;
 using System.Windows.Navigation;
-using System.Windows.Threading;
 using BiliClassic.Api;
 using Microsoft.Phone.Controls;
-using Microsoft.Phone.Tasks;
 
 namespace BiliClassic
 {
@@ -20,113 +17,130 @@ namespace BiliClassic
         {
             InitializeComponent();
             ThemeHelper.ApplyPage(this);
-            PingLunGrid.DataContext = app._sec_comment_temp;
             CommentList.ItemsSource = _comments;
 
-            BottomAutoLoader.Attach(CommentList, delegate
+            BottomAutoLoader.AttachPrefetch(CommentList, delegate
             {
-                MoreCommentButton_Click(null, null);
-            });
+                return _active && _root != null && !_loading && _hasMore && !_retry;
+            }, Load);
         }
 
         App app = Application.Current as App;
         private bool _loading = false;
         private bool _loaded = false;
-        private bool _hasMore = true;
-        private string _oid = "";
-        private string _rpid = "";
+        private bool _hasMore;
+        private bool _active;
+        private CommentItem _root;
+        private bool _retry;
         private int _commentPage = 1;
-        private ObservableCollection<Sec_CommentItem> _comments =
-            new ObservableCollection<Sec_CommentItem>();
+        private readonly ObservableCollection<CommentItem> _comments =
+            new ObservableCollection<CommentItem>();
+        private readonly Dictionary<string, bool> _seen = new Dictionary<string, bool>();
+
+        public static void Open(NavigationService navigation, CommentItem item)
+        {
+            if (item == null || !item.HaveMore)
+            {
+                return;
+            }
+            ((App)Application.Current)._sec_comment_temp = item;
+            navigation.Navigate(new Uri("/SecPingLunPage.xaml?oid=" + Uri.EscapeDataString(item.Oid)
+                + "&root=" + Uri.EscapeDataString(item.Rpid) + "&type=" + item.ReplyType, UriKind.Relative));
+        }
 
         protected override void OnNavigatedTo(NavigationEventArgs e)
         {
             base.OnNavigatedTo(e);
+            _active = true;
 
             if (!_loaded)
             {
-                if (!_loading)
-                {
-                    Load();
-                }
                 _loaded = true;
+                string oid;
+                string rpid;
+                string rawType;
+                int replyType;
+                if (!NavigationContext.QueryString.TryGetValue("oid", out oid)
+                    || !NavigationContext.QueryString.TryGetValue("root", out rpid)
+                    || !NavigationContext.QueryString.TryGetValue("type", out rawType)
+                    || !int.TryParse(rawType, out replyType))
+                {
+                    CommentStatus.Text = "缺少原评论信息，请返回重试";
+                    return;
+                }
+                CommentItem saved = app._sec_comment_temp;
+                if (saved != null && saved.Oid == oid && saved.Rpid == rpid && saved.ReplyType == replyType)
+                {
+                    PingLunGrid.DataContext = saved;
+                    _root = saved;
+                }
+                else
+                {
+                    PingLunGrid.Visibility = Visibility.Collapsed;
+                    _root = new CommentItem { Oid = oid, Rpid = rpid, ReplyType = replyType };
+                }
+                Load();
             }
+        }
+
+        protected override void OnNavigatedFrom(NavigationEventArgs e)
+        {
+            _active = false;
+            base.OnNavigatedFrom(e);
         }
 
         private void Load()
         {
-            _oid = app._sec_comment_temp.Oid;
-            _rpid = app._sec_comment_temp.Rpid;
-            if (string.IsNullOrEmpty(_oid) && string.IsNullOrEmpty(_rpid))
-            {
-                //MessageBox.Show("Rpid或Oid为空！");
-                C4FToast.Show("Rpid或Oid为空！", "错误", delegate { });
-                return;
-            }
             _loading = true;
-            //ShowStatus("正在加载视频详情…");
-
-            //System.Diagnostics.Debug.WriteLine("AAA"+_oid + " " + _rpid);
-            CommentService.SecFetch(_oid, _rpid, _commentPage,
-                delegate(List<Sec_CommentItem> items, bool hasMore, string error)
+            CommentStatus.Text = "正在加载回复…";
+            RetryCommentButton.Visibility = Visibility.Collapsed;
+            CommentService.FetchThread(_root.Oid, _root.Rpid, _root.ReplyType, _commentPage,
+                delegate(List<CommentItem> items, bool hasMore, string error)
                 {
                     Dispatcher.BeginInvoke(new Action(delegate
                     {
-                        System.Diagnostics.Debug.WriteLine(error);
-                        _loading = false;
                         ApplyComments(items, hasMore, error);
+                        _loading = false;
                     }));
                 });
              
         }
 
-        private void ApplyComments(List<Sec_CommentItem> items, bool hasMore, string error)
+        private void ApplyComments(List<CommentItem> items, bool hasMore, string error)
         {
-            System.Diagnostics.Debug.WriteLine("EEE" + _oid + " " + _rpid);
+            if (!string.IsNullOrEmpty(error))
+            {
+                _retry = !IsClosed(error);
+                _hasMore = false;
+                CommentStatus.Text = _retry ? error : "评论区已关闭";
+                RetryCommentButton.Visibility = _retry ? Visibility.Visible : Visibility.Collapsed;
+                return;
+            }
+
             int added = 0;
             for (int i = 0; i < items.Count; i++)
             {
-                _comments.Add(items[i]);
-                AvatarLoader.Request(items[i].Author);
+                CommentItem item = items[i];
+                if (_seen.ContainsKey(item.Rpid))
+                {
+                    continue;
+                }
+                _seen.Add(item.Rpid, true);
+                _comments.Add(item);
+                AvatarLoader.Request(item.Author);
+                for (int p = 0; p < item.Thumbs.Count; p++)
+                {
+                    PictureItem picture = item.Thumbs[p];
+                    ImageLoader.Load(VideoItem.BuildThumbUrl(picture.Url, 240, 240),
+                        delegate(BitmapImage bitmap) { picture.Image = bitmap; });
+                }
                 added++;
             }
 
+            _retry = false;
+            _commentPage++;
             _hasMore = hasMore && added > 0;
-
-
-            if (!string.IsNullOrEmpty(error) && IsClosed(error))
-            {
-                CommentStatus.Text = "评论区已关闭";
-                //_commentEmpty.Text = "评论区已关闭";
-                //_commentEmpty.Visibility = Visibility.Visible;
-            }
-            else if (!string.IsNullOrEmpty(error))
-            {
-                CommentStatus.Text = error;
-
-                if (_comments.Count == 0)
-                {
-                    Sec_CommentItem problem = new Sec_CommentItem();
-                    problem.Author.Name = "加载失败";
-                    problem.Message = error;
-                    _comments.Add(problem);
-                }
-
-                //_commentEmpty.Visibility = Visibility.Collapsed;
-            }
-            else if (_comments.Count == 0)
-            {
-                CommentStatus.Text = "暂无评论";
-                //_commentEmpty.Text = "暂无评论";
-                //_commentEmpty.Visibility = Visibility.Visible;
-            }
-            else
-            {
-                CommentStatus.Text = "";
-                //_commentEmpty.Visibility = Visibility.Collapsed;
-            }
-
-            MoreCommentButton.Visibility = Visibility.Collapsed;
+            CommentStatus.Text = _comments.Count == 0 ? "暂无回复" : "";
         }
 
         private static bool IsClosed(string error)
@@ -170,16 +184,12 @@ namespace BiliClassic
             NavigationService.Navigate(new Uri("/UserProfilePage.xaml?mid=" + mid, UriKind.Relative));
         }
 
-        private void MoreCommentButton_Click(object sender, RoutedEventArgs e)
+        private void RetryCommentButton_Click(object sender, RoutedEventArgs e)
         {
-            
-            if (_loading || !_hasMore)
+            if (_active && _root != null && !_loading && _retry)
             {
-                return;
+                Load();
             }
-            _commentPage++;
-            Load();
-             
         }
 
         private void Border_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
@@ -190,7 +200,7 @@ namespace BiliClassic
                 return;
             }
 
-            Sec_CommentItem item = element.DataContext as Sec_CommentItem;
+            CommentItem item = element.DataContext as CommentItem;
             if (item != null && item.Author != null)
             {
                 GoUser(item.Author.Mid);

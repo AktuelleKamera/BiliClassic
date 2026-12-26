@@ -171,6 +171,22 @@
                                 <StackPanel Grid.Column="1" Margin="10,0,0,0">
                                     <TextBlock Text="{Binding Author.Name}" TextWrapping="Wrap" Margin="0" Style="{StaticResource PhoneTextNormalStyle}" />
                                     <TextBlock Text="{Binding Message}" TextWrapping="Wrap" Margin="0,2,0,0" Style="{StaticResource PhoneTextSubtleStyle}" />
+                                    <ItemsControl ItemsSource="{Binding Thumbs}" Visibility="{Binding ThumbsVisibility}" Margin="0,6,0,0">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate><toolkit:WrapPanel/></ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Button Style="{StaticResource PlainButtonStyle}" Click="CommentPicture_Click"
+                                                        Width="72" Height="72" Margin="0,0,6,6">
+                                                    <Grid>
+                                                        <Image Stretch="Uniform" Source="/Res/Icon/localcover.png"/>
+                                                        <Image Stretch="UniformToFill" Source="{Binding Image}"/>
+                                                    </Grid>
+                                                </Button>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
                                     <TextBlock Text="{Binding InfoLine}" Margin="0,4,0,0" Style="{StaticResource PhoneTextSubtleStyle}" />
                                 </StackPanel>
                             </Grid>
@@ -181,8 +197,8 @@
                 <StackPanel Grid.Row="3" Margin="12,4,12,8">
                     <TextBlock x:Name="CommentStatus" TextWrapping="Wrap" Text=""
                                    Style="{StaticResource PhoneTextSubtleStyle}"/>
-                    <Button x:Name="MoreCommentButton" Content="加载更多"
-                                Visibility="Collapsed" Click="MoreCommentButton_Click"/>
+                    <Button x:Name="RetryCommentButton" Content="重试"
+                            Visibility="Collapsed" Click="RetryCommentButton_Click"/>
                 </StackPanel>
             </Grid>
         </Grid>

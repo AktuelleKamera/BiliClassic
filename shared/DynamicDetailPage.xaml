@@ -258,6 +258,9 @@
                                     </ItemsControl>
                                     <TextBlock Text="{Binding InfoLine}" Margin="0,4,0,0"
                                                Style="{StaticResource PhoneTextSubtleStyle}"/>
+                                    <HyperlinkButton Content="查看评论回复" Margin="0,10,0,0"
+                                                     HorizontalAlignment="Left" Click="CommentReplies_Click"
+                                                     Visibility="{Binding MoreReplyVisibility}" FontSize="20"/>
                                 </StackPanel>
                             </Grid>
                         </DataTemplate>
