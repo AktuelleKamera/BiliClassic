@@ -14,6 +14,21 @@
     SupportedOrientations="Landscape"
     shell:SystemTray.IsVisible="False" Orientation="Landscape">
 	<phone:PhoneApplicationPage.Resources>
+        <Style x:Key="QualityOptionStyle" TargetType="Button">
+            <Setter Property="Height" Value="40"/>
+            <Setter Property="MinHeight" Value="0"/>
+            <Setter Property="MinWidth" Value="0"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="Transparent" Padding="8,0">
+                            <ContentPresenter Content="{TemplateBinding Content}"
+                                              HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
 		<Storyboard x:Name="ShowBars">
 			<DoubleAnimationUsingKeyFrames Storyboard.TargetProperty="(UIElement.RenderTransform).(CompositeTransform.TranslateY)" Storyboard.TargetName="ControlPanel">
 				<EasingDoubleKeyFrame KeyTime="0" Value="204">
@@ -76,7 +91,7 @@
 				</EasingDoubleKeyFrame>
 			</DoubleAnimationUsingKeyFrames>
 			<DoubleAnimationUsingKeyFrames Storyboard.TargetProperty="(UIElement.RenderTransform).(CompositeTransform.TranslateY)" Storyboard.TargetName="QualityPanel">
-				<EasingDoubleKeyFrame KeyTime="0" Value="-242"/>
+				<EasingDoubleKeyFrame KeyTime="0" Value="-320"/>
 				<EasingDoubleKeyFrame KeyTime="0:0:0.2" Value="0"/>
 			</DoubleAnimationUsingKeyFrames>
 		</Storyboard>
@@ -88,7 +103,7 @@
 			<DoubleAnimationUsingKeyFrames Storyboard.TargetProperty="(UIElement.RenderTransform).(CompositeTransform.TranslateY)" Storyboard.TargetName="QualityPanel">
 				<EasingDoubleKeyFrame KeyTime="0" Value="0"/>
 				<EasingDoubleKeyFrame KeyTime="0:0:0.2" Value="-175.853"/>
-				<EasingDoubleKeyFrame KeyTime="0:0:0.3" Value="-246.353"/>
+				<EasingDoubleKeyFrame KeyTime="0:0:0.3" Value="-320"/>
 			</DoubleAnimationUsingKeyFrames>
 		</Storyboard>
 		<Storyboard x:Name="ShowVBar">
@@ -237,17 +252,6 @@
             </Grid>
             <Grid Height="111" Name="grid3" Width="800" HorizontalAlignment="Left" VerticalAlignment="Bottom">
 
-                <!-- 清晰度选单：点右下角按钮才展开 -->
-                <Border x:Name="QualityPanel" HorizontalAlignment="Right" Background="#CC000000" Padding="8,6" RenderTransformOrigin="0.5,0.5" VerticalAlignment="Top" Margin="0,0,71,0">
-                    <Border.RenderTransform>
-                        <CompositeTransform />
-                    </Border.RenderTransform>
-                    <StackPanel x:Name="QualityList" RenderTransformOrigin="0.5,0.5">
-                        <StackPanel.RenderTransform>
-                            <CompositeTransform />
-                        </StackPanel.RenderTransform>
-                    </StackPanel>
-                </Border>
                 <!-- 音量条 -->
                 <Grid HorizontalAlignment="Right" Margin="0,0,9,5" Name="grid2" VerticalAlignment="Bottom" RenderTransformOrigin="0.5,0.5">
                     <Grid.RenderTransform>
@@ -342,6 +346,18 @@
                            Text="正在获取视频信息…"/>
             </Border>
         </StackPanel>
+
+        <Grid Margin="0,63,0,140">
+            <Border x:Name="QualityPanel" HorizontalAlignment="Right" VerticalAlignment="Top"
+                    Margin="0,0,71,0" Background="#CC000000" Padding="4,4" MaxHeight="240">
+                <Border.RenderTransform>
+                    <CompositeTransform TranslateY="-320"/>
+                </Border.RenderTransform>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel x:Name="QualityList"/>
+                </ScrollViewer>
+            </Border>
+        </Grid>
 
         <!-- 仿安卓版小电视动画~ -->
         <Grid x:Name="LoadingPanel" Background="#FFBABABA" Visibility="Collapsed">

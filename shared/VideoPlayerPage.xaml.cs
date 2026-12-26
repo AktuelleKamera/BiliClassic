@@ -1610,8 +1610,7 @@ namespace BiliClassic
             {
                 Button button = new Button();
                 button.Tag = qualities[i];
-                button.MinWidth = 0;
-                //button.Padding = new Thickness(12, 2, 12, 2);
+                button.Style = (Style)Resources["QualityOptionStyle"];
                 button.Click += QualityOption_Click;
                 QualityList.Children.Add(button);
             }

@@ -37,6 +37,7 @@ namespace BiliClassic.Danmaku
         private readonly List<Live> _live = new List<Live>();
 
         private double[] _lineFreeAtMs = new double[0];
+        private int _nextScrollLine;
 
         private readonly List<FrameworkElement> _pool = new List<FrameworkElement>();
 
@@ -305,12 +306,18 @@ namespace BiliClassic.Danmaku
                 return -1;
             }
 
+            bool moving = item.Mode.IsMoving();
             bool fromBottom = item.Mode == DanmakuMode.Bottom;
             for (int i = 0; i < lines; i++)
             {
-                int line = fromBottom ? (lines - 1 - i) : i;
+                int line = moving ? (_nextScrollLine + i) % lines
+                    : (fromBottom ? lines - 1 - i : i);
                 if (_lineFreeAtMs[line] <= now)
                 {
+                    if (moving)
+                    {
+                        _nextScrollLine = (line + 1) % lines;
+                    }
                     return line;
                 }
             }
@@ -564,11 +571,9 @@ namespace BiliClassic.Danmaku
 
         private void ResetLines()
         {
-            int lines = _context.MaxLines;
-            if (lines < 0)
-            {
-                lines = 0;
-            }
+            double lineHeight = _context.LineHeight;
+            int lines = lineHeight > 0 ? (int)(_canvas.ActualHeight / lineHeight) : 0;
+            _nextScrollLine = 0;
             if (_lineFreeAtMs == null || _lineFreeAtMs.Length != lines)
             {
                 _lineFreeAtMs = new double[lines];

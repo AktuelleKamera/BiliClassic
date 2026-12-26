@@ -8,8 +8,6 @@ namespace BiliClassic.Danmaku
 
         public double FontScale = 1.0;
 
-        public int MaxLines = 8;
-
 #if WP8
         public int MaxConcurrent = 96;
 #else
